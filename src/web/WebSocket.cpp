@@ -6,7 +6,9 @@
 // Kommandoer der udføres af loop() i main.cpp
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
-extern void requestGyroCalibration();
+extern bool requestGyroCalibration();
+extern const char* requestCuttingStart();
+extern bool requestCuttingLock(bool locked);
 
 WebSocketHandler::WebSocketHandler() {
     ws = nullptr;
@@ -64,7 +66,11 @@ void WebSocketHandler::update() {
     }
 
     // Cleanup disconnected clients
-    ws->cleanupClients();
+    static unsigned long lastCleanup = 0;
+    if (millis() - lastCleanup >= 1000) {
+        lastCleanup = millis();
+        ws->cleanupClients(MAX_WEBSOCKET_CLIENTS);
+    }
 }
 
 void WebSocketHandler::broadcastStatus(String statusJSON) {
@@ -74,7 +80,7 @@ void WebSocketHandler::broadcastStatus(String statusJSON) {
 
     #if ENABLE_WEBSOCKET
     // Opret WebSocket besked
-    StaticJsonDocument<64> doc;
+    JsonDocument doc;
     doc["type"] = "status";
 
     String message;
@@ -96,10 +102,10 @@ void WebSocketHandler::broadcastSensorData(float left, float middle, float right
     }
 
     #if ENABLE_WEBSOCKET
-    StaticJsonDocument<128> doc;
+    JsonDocument doc;
     doc["type"] = "sensor";
 
-    JsonObject data = doc.createNestedObject("data");
+    JsonObject data = doc["data"].to<JsonObject>();
     data["left"] = left;
     data["middle"] = middle;
     data["right"] = right;
@@ -117,7 +123,7 @@ void WebSocketHandler::broadcastLog(String message) {
     }
 
     #if ENABLE_WEBSOCKET && LOG_TO_WEBSOCKET
-    StaticJsonDocument<256> doc;
+    JsonDocument doc;
     doc["type"] = "log";
     doc["message"] = message;
     doc["timestamp"] = millis();
@@ -162,7 +168,7 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
 
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
         // Parse JSON command
-        StaticJsonDocument<256> doc;
+        JsonDocument doc;
         DeserializationError error = deserializeJson(doc, (const char*)data, len);
 
         if (error) {
@@ -184,6 +190,7 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         }
         else if (command == "stop" && stateManagerPtr != nullptr) {
             stateManagerPtr->stopMowing();
+            requestCuttingLock(true);
             Logger::info("WS: Stop mowing");
         }
         else if (command == "pause" && stateManagerPtr != nullptr) {
@@ -218,11 +225,13 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         }
         // Håndter klippemotor kommandoer
         else if (command == "cuttingStart" && cuttingMechPtr != nullptr) {
-            cuttingMechPtr->start();
-            Logger::info("WS: Cutting started");
+            const char* error = requestCuttingStart();
+            if (error != nullptr) {
+                Logger::warning("WS: Cutting not started - " + String(error));
+            }
         }
         else if (command == "cuttingStop" && cuttingMechPtr != nullptr) {
-            cuttingMechPtr->stop();
+            requestCuttingLock(true);
             Logger::info("WS: Cutting stopped");
         }
         else {

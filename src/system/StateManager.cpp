@@ -6,6 +6,7 @@ StateManager::StateManager() {
     stateStartTime = 0;
     changeCount = 0;
     lastError = "";
+    paused = false;
     initialized = false;
 }
 
@@ -31,35 +32,48 @@ void StateManager::update() {
     // State-specifik logik kan tilføjes her hvis nødvendigt
 }
 
-void StateManager::setState(RobotState newState) {
+bool StateManager::setState(RobotState newState) {
+    return changeState(newState, false, newState);
+}
+
+bool StateManager::transition(RobotState expected, RobotState newState) {
+    return changeState(newState, true, expected);
+}
+
+bool StateManager::changeState(RobotState newState, bool checkExpected, RobotState expected, bool leaveError) {
     if (!initialized) {
-        return;
+        return false;
     }
 
-    if (currentState == newState) {
-        return; // Ingen ændring
+    portENTER_CRITICAL(&mux);
+    RobotState oldState = currentState;
+    bool rejected = (checkExpected && oldState != expected) ||
+                    (oldState == STATE_ERROR && newState != STATE_ERROR && !leaveError);
+    bool changed = !rejected && oldState != newState;
+    if (changed) {
+        previousState = oldState;
+        currentState = newState;
+        stateStartTime = millis();
+        changeCount = changeCount + 1;
+        if (newState == STATE_MANUAL || newState == STATE_CALIBRATING || newState == STATE_ERROR) {
+            paused = false; // Mønsteret kan ikke genoptages
+        }
+    }
+    portEXIT_CRITICAL(&mux);
+
+    if (changed) {
+        onStateExit(oldState);
+        onStateEnter(oldState, newState);
+        Logger::info("State changed: " + getStateName(oldState) + " -> " + getStateName(newState));
     }
 
-    // Gem forrige state
-    previousState = currentState;
+    return !rejected;
+}
 
-    // Exit handler for gammel state
-    onStateExit(currentState);
-
-    // Skift til ny state
-    currentState = newState;
-    stateStartTime = millis();
-    changeCount = changeCount + 1;
-
-    // Enter handler for ny state
-    onStateEnter(previousState, currentState);
-
-    // Log state change
-    String logMsg = "State changed: ";
-    logMsg += getStateName(previousState);
-    logMsg += " -> ";
-    logMsg += getStateName(currentState);
-    Logger::info(logMsg);
+bool StateManager::takeResume() {
+    bool resume = paused;
+    paused = false;
+    return resume;
 }
 
 RobotState StateManager::getState() {
@@ -90,13 +104,18 @@ String StateManager::getStateName(RobotState state) {
     }
 }
 
-void StateManager::startMowing() {
+bool StateManager::startMowing() {
     if (currentState == STATE_ERROR) {
         Logger::warning("Cannot start mowing - Robot in ERROR state");
-        return;
+        return false;
     }
 
-    setState(STATE_MOWING);
+    // Kører den allerede (evt. midt i en vending), er der intet at starte
+    if (currentState == STATE_TURNING || currentState == STATE_AVOIDING) {
+        return true;
+    }
+
+    return setState(STATE_MOWING);
 }
 
 void StateManager::pauseMowing() {
@@ -104,11 +123,14 @@ void StateManager::pauseMowing() {
         currentState == STATE_TURNING ||
         currentState == STATE_AVOIDING) {
         setState(STATE_IDLE);
+        paused = true;
         Logger::info("Mowing paused");
     }
 }
 
 void StateManager::stopMowing() {
+    paused = false;
+
     if (currentState != STATE_IDLE && currentState != STATE_ERROR) {
         setState(STATE_IDLE);
         Logger::info("Mowing stopped");
@@ -131,7 +153,7 @@ void StateManager::searchForSignal() {
         return;
     }
 
-    setState(STATE_SEARCHING_SIGNAL);
+    transition(STATE_RETURNING, STATE_SEARCHING_SIGNAL);
     Logger::info("Starting signal search pattern");
 }
 
@@ -143,8 +165,8 @@ void StateManager::handleError(String errorMessage) {
 
 void StateManager::recoverFromError() {
     if (currentState == STATE_ERROR) {
+        changeState(STATE_IDLE, false, STATE_IDLE, true);
         lastError = "";
-        setState(STATE_IDLE);
         Logger::info("Recovered from error state");
     }
 }

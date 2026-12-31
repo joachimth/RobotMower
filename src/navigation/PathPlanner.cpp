@@ -1,4 +1,5 @@
 #include "PathPlanner.h"
+#include "../system/Settings.h"
 
 PathPlanner::PathPlanner() {
     rowWidth = MOWING_PATTERN_WIDTH;
@@ -10,7 +11,8 @@ PathPlanner::PathPlanner() {
     turning = false;
     nextTurnDir = RIGHT;
     distanceTraveled = 0.0;
-    rowStartTime = 0;
+    rowDriveTime = 0;
+    lastUpdateTime = 0;
     patternActive = false;
     initialized = false;
     perimeterTriggered = false;
@@ -33,8 +35,9 @@ void PathPlanner::startNewPattern(float startHeading) {
     reset();
     baseHeading = startHeading;
     targetHeading = startHeading;
+    rowWidth = settings.rowWidth;
     patternActive = true;
-    rowStartTime = millis();
+    rowDriveTime = 0;
 
     Logger::info("Starting new mowing pattern");
     Logger::info("Row width: " + String(rowWidth) + " cm");
@@ -47,7 +50,7 @@ void PathPlanner::nextRow() {
 
     currentRow++;
     distanceTraveled = 0.0;
-    rowStartTime = millis();
+    rowDriveTime = 0;
 
     // Alternér drejningsretning
     turningRight = !turningRight;
@@ -75,15 +78,8 @@ bool PathPlanner::shouldTurn() {
         return true;
     }
 
-    // Tjek om vi har kørt langt nok i nuværende række
-    // Baseret på tid eller distance (her bruger vi tid som approksimation)
-    unsigned long timeInRow = millis() - rowStartTime;
-
-    // Beregn estimeret distance baseret på tid og hastighed
-    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_CRUISE_SPEED;
-
     // Drej når vi har kørt længde nok eller efter max tid
-    if (distanceTraveled >= ROW_LENGTH_MAX || timeInRow >= 30000) { // Max 30 sekunder per række
+    if (distanceTraveled >= ROW_LENGTH_MAX || rowDriveTime >= 30000) { // Max 30 sekunder per række
         return true;
     }
 
@@ -122,7 +118,8 @@ void PathPlanner::reset() {
     turning = false;
     nextTurnDir = RIGHT;
     distanceTraveled = 0.0;
-    rowStartTime = 0;
+    rowDriveTime = 0;
+    lastUpdateTime = 0;
     patternActive = false;
     perimeterTriggered = false;
 
@@ -134,9 +131,17 @@ void PathPlanner::update() {
         return;
     }
 
-    // Opdater distance tracking baseret på tid
-    unsigned long timeInRow = millis() - rowStartTime;
-    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_CRUISE_SPEED;
+    // Afstanden anslås ud fra tiden. Et ophold siden sidste kald betyder at
+    // robotten har undveget eller holdt pause, og tælles ikke med.
+    unsigned long now = millis();
+    unsigned long elapsed = now - lastUpdateTime;
+    if (lastUpdateTime != 0 && elapsed < 500) {
+        rowDriveTime += elapsed;
+    }
+    lastUpdateTime = now;
+
+    float speed = ESTIMATED_CRUISE_SPEED * settings.cruiseSpeed / MOTOR_CRUISE_SPEED;
+    distanceTraveled = (rowDriveTime / 1000.0) * speed;
 }
 
 void PathPlanner::startTurn() {

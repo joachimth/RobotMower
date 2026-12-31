@@ -24,9 +24,21 @@ public:
     bool begin();
 
     /**
-     * Starter klippermotor
+     * Låser automatisk hvis låsen har været åben længe uden brug.
+     * Kaldes i loop().
      */
-    void start();
+    void update();
+
+    /**
+     * Starter klippermotor. Kan kaldes igen mens den kører, se getTimeSinceStart().
+     * @return true hvis motoren kører
+     */
+    bool start();
+
+    /**
+     * Tid siden seneste start() kald (ms)
+     */
+    unsigned long getTimeSinceStart();
 
     /**
      * Stopper klippermotor
@@ -58,9 +70,14 @@ public:
     bool isSafetyLocked();
 
 private:
-    bool running;
-    bool safetyLocked;
+    volatile bool running;
+    volatile bool safetyLocked;
     bool initialized;
+    volatile unsigned long lastStartTime;
+    volatile unsigned long lastUseTime;
+
+    // Web task og loop() må ikke ændre relæ og lås samtidig
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 };
 
 #endif // CUTTING_MECHANISM_H

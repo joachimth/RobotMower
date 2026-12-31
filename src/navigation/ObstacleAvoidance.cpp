@@ -1,4 +1,5 @@
 #include "ObstacleAvoidance.h"
+#include "../system/Settings.h"
 
 ObstacleAvoidance::ObstacleAvoidance() {
     obstacleDetected = false;
@@ -79,9 +80,9 @@ int ObstacleAvoidance::getRecommendedSpeed(int normalSpeed) {
         return 0; // Stop øjeblikkeligt
     }
 
-    if (closestObstacleDistance < OBSTACLE_THRESHOLD) {
+    if (closestObstacleDistance < settings.obstacleThreshold) {
         // Jo tættere på, jo langsommere
-        float speedFactor = closestObstacleDistance / OBSTACLE_THRESHOLD;
+        float speedFactor = closestObstacleDistance / (float)settings.obstacleThreshold;
         speedFactor = constrain(speedFactor, 0.3, 1.0);
         return (int)(normalSpeed * speedFactor);
     }
@@ -94,9 +95,9 @@ void ObstacleAvoidance::analyzeObstacle(float left, float middle, float right) {
     closestObstacleDistance = min(min(left, middle), right);
 
     // Tjek for forhindringer
-    bool leftObstacle = (left < OBSTACLE_THRESHOLD && left > 0);
-    bool middleObstacle = (middle < OBSTACLE_THRESHOLD && middle > 0);
-    bool rightObstacle = (right < OBSTACLE_THRESHOLD && right > 0);
+    bool leftObstacle = (left < settings.obstacleThreshold && left > 0);
+    bool middleObstacle = (middle < settings.obstacleThreshold && middle > 0);
+    bool rightObstacle = (right < settings.obstacleThreshold && right > 0);
 
     obstacleDetected = leftObstacle || middleObstacle || rightObstacle;
 
@@ -113,7 +114,7 @@ void ObstacleAvoidance::analyzeObstacle(float left, float middle, float right) {
 
 AvoidanceDirection ObstacleAvoidance::findBestDirection(float left, float middle, float right) {
     // Hvis forhindring direkte foran
-    if (middle < OBSTACLE_THRESHOLD && middle > 0) {
+    if (middle < settings.obstacleThreshold && middle > 0) {
         // Vælg side med mest plads
         if (left > right) {
             return AVOID_LEFT;
@@ -123,9 +124,9 @@ AvoidanceDirection ObstacleAvoidance::findBestDirection(float left, float middle
     }
 
     // Hvis forhindring til venstre
-    if (left < OBSTACLE_THRESHOLD && left > 0) {
+    if (left < settings.obstacleThreshold && left > 0) {
         // Er højre fri?
-        if (right > OBSTACLE_THRESHOLD) {
+        if (right > settings.obstacleThreshold) {
             return AVOID_RIGHT;
         } else {
             return AVOID_BACK; // Begge sider blokeret
@@ -133,9 +134,9 @@ AvoidanceDirection ObstacleAvoidance::findBestDirection(float left, float middle
     }
 
     // Hvis forhindring til højre
-    if (right < OBSTACLE_THRESHOLD && right > 0) {
+    if (right < settings.obstacleThreshold && right > 0) {
         // Er venstre fri?
-        if (left > OBSTACLE_THRESHOLD) {
+        if (left > settings.obstacleThreshold) {
             return AVOID_LEFT;
         } else {
             return AVOID_BACK; // Begge sider blokeret
@@ -143,7 +144,7 @@ AvoidanceDirection ObstacleAvoidance::findBestDirection(float left, float middle
     }
 
     // Hvis alle sensorer ser forhindringer, bak
-    if (left < OBSTACLE_THRESHOLD && middle < OBSTACLE_THRESHOLD && right < OBSTACLE_THRESHOLD) {
+    if (left < settings.obstacleThreshold && middle < settings.obstacleThreshold && right < settings.obstacleThreshold) {
         return AVOID_BACK;
     }
 

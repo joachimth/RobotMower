@@ -41,9 +41,22 @@ jobs:
             sed -i 's/YourWiFiPassword/CI_BUILD_PASSWORD/g' src/config/Credentials.h
           fi
 
+      - name: 🧪 Run driving simulation
+        run: test/host/run.sh
+
       - name: 🏗️ Build firmware
         run: |
           pio run -e esp32dev
+
+      - name: 🌐 Build web interface filesystem
+        run: |
+          pio run -e esp32dev -t buildfs
+
+      - name: 🏗️ Build perimeter sender
+        run: |
+          cd perimeterwire_sender
+          cp src/config/Credentials.h.example src/config/Credentials.h
+          pio run
 
       - name: 📝 Get build info
         id: build_info
@@ -60,6 +73,8 @@ jobs:
         run: |
           cp .pio/build/esp32dev/firmware.bin \
              RobotMower-${{ steps.build_info.outputs.version }}.bin
+          cp .pio/build/esp32dev/littlefs.bin \
+             RobotMower-${{ steps.build_info.outputs.version }}-littlefs.bin
 
       - name: 📤 Upload firmware artifact
         uses: actions/upload-artifact@v4
@@ -124,8 +139,11 @@ jobs:
 
           ### Via Web Interface (Anbefalet)
           1. Åbn http://robot-mower.local/update i browser
-          2. Upload \`RobotMower-*.bin\` filen
-          3. Vent på genstart
+          2. Log ind med brugernavn \`admin\` og dit OTA password
+          3. Upload firmwaren, \`RobotMower-$VERSION.bin\`, og vent på genstart
+          4. Upload web interfacet, \`RobotMower-$VERSION-littlefs.bin\`, på samme måde
+
+          Kommer du fra en version før OTA partitionerne, skal første upload ske via USB.
 
           ### Via Arduino IDE
           1. Download \`RobotMower-*.bin\`

@@ -172,14 +172,15 @@ Download ZIP fra GitHub → Arduino IDE → Sketch → Include Library → Add .
 **⚠️ Retry Logic:**
 - Robotten prøver automatisk at forbinde 10 gange
 - Efter 10 fejlede forsøg: Automatisk fallback til "RobotMower-Setup" hotspot
+- Mens hotspottet er tændt, prøver robotten stadig dit WiFi hvert minut (hvert 5. minut når nogen er på hotspottet)
+- Er der gemt et netværk via hotspottet og et i `Credentials.h`, prøves de på skift
 - Perfekt til recovery hvis WiFi skifter!
 
 ### 4. Upload
 
 1. Forbind ESP32 via USB
 2. Vælg board: **ESP32 Dev Module** eller **NodeMCU-32S**
-3. **⚠️ VIGTIGT - Partition Scheme**: Vælg **"No OTA (2MB APP/2MB SPIFFS)"** eller **"Huge APP (3MB No OTA)"**
-   - Tools → Partition Scheme → **No OTA (2MB APP/2MB SPIFFS)**
+3. **⚠️ VIGTIGT - Partition Scheme**: Vælg **"Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"**
    - Default partition (1.3MB) er for lille!
 4. Vælg korrekt COM port
 5. Upload Speed: 115200 eller 921600
@@ -232,13 +233,16 @@ Opdater firmware trådløst - ingen USB kabel nødvendig! 🚀
 
 **Metode 1: Web Upload**
 1. Åbn `http://robot-mower.local/update`
-2. Upload .bin fil (genereret via Arduino IDE → Sketch → Export Compiled Binary)
-3. Robotten genstarter automatisk
+2. Log ind med brugernavn `admin` og dit OTA password
+3. Upload firmwarens .bin fil, og derefter filen der ender på `littlefs.bin` (web interfacet)
+4. Robotten genstarter automatisk
 
 **Metode 2: ArduinoOTA**
 1. Vælg Network Port i Arduino IDE (robot-mower at <IP>)
 2. Upload som normalt (Ctrl+U)
 3. Indtast OTA password (standard: "robot2024" - ÆNDR DETTE!)
+
+⚠️ **Første gang**: Trådløs opdatering kræver partitionerne "Minimal SPIFFS". Upload derfor firmware og filsystem én gang via USB.
 
 ⚠️ **Sikkerhed**: Ændr `OTA_PASSWORD` i `src/config/Config.h` før første brug!
 

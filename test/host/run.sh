@@ -7,5 +7,5 @@ trap 'rm -rf "$OUT"' EXIT
 g++ -std=c++17 -Wall -Wno-format -Istubs -o "$OUT/sim" sim.cpp \
     ../../src/hardware/IMU.cpp ../../src/hardware/Motors.cpp \
     ../../src/navigation/Movement.cpp ../../src/navigation/PathPlanner.cpp \
-    ../../src/utils/Math.cpp
+    ../../src/system/Settings.cpp ../../src/utils/Math.cpp
 "$OUT/sim"

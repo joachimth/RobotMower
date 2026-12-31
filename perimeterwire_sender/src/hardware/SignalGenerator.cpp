@@ -8,7 +8,7 @@ SignalGenerator::SignalGenerator()
     : _running(false)
     , _initialized(false)
     , _state(SENDER_OFF)
-    , _lastBitTime(0)
+    , _ticksLeft(0)
     , _currentBitIndex(0)
     , _currentPolarity(true)
     , _currentMA(0)
@@ -41,19 +41,34 @@ bool SignalGenerator::begin() {
     pinMode(STATUS_LED_PIN, OUTPUT);
     digitalWrite(STATUS_LED_PIN, LOW);
 
-    // Setup LEDC PWM kanaler
-    ledcSetup(PWM_CHANNEL_A, PWM_FREQUENCY, PWM_RESOLUTION);
-    ledcSetup(PWM_CHANNEL_B, PWM_FREQUENCY, PWM_RESOLUTION);
-
-    // Attach PWM til pins
-    ledcAttachPin(DRIVER_PWM_A, PWM_CHANNEL_A);
-    ledcAttachPin(DRIVER_PWM_B, PWM_CHANNEL_B);
+    // PWM (ESP32 Arduino Core 3.x API)
+    if (!ledcAttach(DRIVER_PWM_A, PWM_FREQUENCY, PWM_RESOLUTION) ||
+        !ledcAttach(DRIVER_PWM_B, PWM_FREQUENCY, PWM_RESOLUTION)) {
+        Serial.println("[SignalGen] ERROR: PWM setup failed");
+        return false;
+    }
 
     // Start med output off
     outputOff();
 
     // Disable driver
     digitalWrite(DRIVER_ENABLE, LOW);
+
+    // Signalet skifter hvert 208 us, hvilket loop() ikke kan ramme. En timer
+    // vækker derfor en task med høj prioritet, som sætter udgangen.
+    _mutex = xSemaphoreCreateMutex();
+    if (_mutex == nullptr ||
+        xTaskCreatePinnedToCore(signalTask, "signal", 4096, this, configMAX_PRIORITIES - 2, &_task, 1) != pdPASS) {
+        Serial.println("[SignalGen] ERROR: Could not start signal task");
+        return false;
+    }
+    _timer = timerBegin(1000000); // 1 MHz = 1 us pr. tick
+    if (_timer == nullptr) {
+        Serial.println("[SignalGen] ERROR: Could not start timer");
+        return false;
+    }
+    timerAttachInterruptArg(_timer, &SignalGenerator::onTimer, this);
+    timerAlarm(_timer, SIGNAL_BIT_DURATION_US, true, 0);
 
     _initialized = true;
     _state = SENDER_OFF;
@@ -85,10 +100,12 @@ void SignalGenerator::start() {
     delay(10);  // Vent på driver stabilisering
 
     // Start signal
-    _running = true;
+    xSemaphoreTake(_mutex, portMAX_DELAY);
     _startTime = millis();
-    _lastBitTime = micros();
+    _ticksLeft = 0;
     _state = SENDER_RUNNING;
+    _running = true;
+    xSemaphoreGive(_mutex);
 
     // Tænd status LED
     digitalWrite(STATUS_LED_PIN, HIGH);
@@ -101,11 +118,12 @@ void SignalGenerator::stop() {
 
     Serial.println("[SignalGen] Stopping signal output...");
 
+    // Stop output. Mutex sikrer at signal task'en ikke tænder igen bagefter.
+    xSemaphoreTake(_mutex, portMAX_DELAY);
     _running = false;
     _state = SENDER_OFF;
-
-    // Stop output
     outputOff();
+    xSemaphoreGive(_mutex);
 
     // Disable driver
     digitalWrite(DRIVER_ENABLE, LOW);
@@ -129,11 +147,6 @@ void SignalGenerator::update() {
         if (_running) {
             checkOvercurrent();
         }
-    }
-
-    // Generer signal hvis kørende
-    if (_running && _state == SENDER_RUNNING) {
-        generateNextBit();
     }
 }
 
@@ -170,63 +183,60 @@ unsigned long SignalGenerator::getRuntime() const {
 // PRIVATE METHODS
 // ============================================================================
 
-void SignalGenerator::generateNextBit() {
-    unsigned long nowMicros = micros();
+void ARDUINO_ISR_ATTR SignalGenerator::onTimer(void* arg) {
+    BaseType_t higherPriorityTaskWoken = pdFALSE;
+    vTaskNotifyGiveFromISR(static_cast<SignalGenerator*>(arg)->_task, &higherPriorityTaskWoken);
+    portYIELD_FROM_ISR(higherPriorityTaskWoken);
+}
 
-    // Beregn tid siden sidste bit
-    unsigned long elapsed = nowMicros - _lastBitTime;
-
-    // Hent nuværende bit fra koden
-    uint8_t currentBit = SIGNAL_CODE[_currentBitIndex];
-
-    // Beregn bit varighed baseret på frekvens
-    unsigned long bitDuration;
-    if (currentBit == 1) {
-        bitDuration = 1000000 / SIGNAL_HIGH_FREQ;  // ~208 us
-    } else {
-        bitDuration = 1000000 / SIGNAL_LOW_FREQ;   // ~416 us
-    }
-
-    // Skift polaritet når bit varighed er nået
-    if (elapsed >= bitDuration) {
-        _lastBitTime = nowMicros;
-
-        if (_currentPolarity) {
-            // Positiv halvperiode: A høj, B lav
-            ledcWrite(PWM_CHANNEL_A, SIGNAL_DUTY_CYCLE);
-            ledcWrite(PWM_CHANNEL_B, 0);
-        } else {
-            // Negativ halvperiode: A lav, B høj
-            ledcWrite(PWM_CHANNEL_A, 0);
-            ledcWrite(PWM_CHANNEL_B, SIGNAL_DUTY_CYCLE);
-
-            // Gå til næste bit efter fuld periode
-            _currentBitIndex++;
-            if (_currentBitIndex >= SIGNAL_CODE_LENGTH) {
-                _currentBitIndex = 0;
-                _cycleCount++;
-            }
+void SignalGenerator::signalTask(void* arg) {
+    SignalGenerator* self = static_cast<SignalGenerator*>(arg);
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (!self->_running) {
+            continue;
         }
-
-        _currentPolarity = !_currentPolarity;
+        xSemaphoreTake(self->_mutex, portMAX_DELAY);
+        if (self->_running) {
+            self->generateNextBit();
+        }
+        xSemaphoreGive(self->_mutex);
     }
 }
 
-void SignalGenerator::outputHighFrequency() {
-    // Output ved høj frekvens (4808 Hz)
-    ledcWrite(PWM_CHANNEL_A, SIGNAL_DUTY_CYCLE);
-    ledcWrite(PWM_CHANNEL_B, 0);
-}
+// Kaldes hvert SIGNAL_BIT_DURATION_US (208 us)
+void SignalGenerator::generateNextBit() {
+    if (_ticksLeft > 0) {
+        _ticksLeft--;
+        return;
+    }
 
-void SignalGenerator::outputLowFrequency() {
-    // Output ved lav frekvens (2404 Hz)
-    ledcWrite(PWM_CHANNEL_A, 0);
-    ledcWrite(PWM_CHANNEL_B, SIGNAL_DUTY_CYCLE);
+    // Halvperioden er 208 us for et 1-tal og 416 us for et 0
+    _ticksLeft = (SIGNAL_CODE[_currentBitIndex] == 1) ? 0 : 1;
+
+    if (_currentPolarity) {
+        // Positiv halvperiode: B lav, A høj
+        ledcWrite(DRIVER_PWM_B, 0);
+        ledcWrite(DRIVER_PWM_A, SIGNAL_DUTY_CYCLE);
+    } else {
+        // Negativ halvperiode: A lav, B høj
+        ledcWrite(DRIVER_PWM_A, 0);
+        ledcWrite(DRIVER_PWM_B, SIGNAL_DUTY_CYCLE);
+
+        // Gå til næste bit efter fuld periode
+        _currentBitIndex++;
+        if (_currentBitIndex >= SIGNAL_CODE_LENGTH) {
+            _currentBitIndex = 0;
+            _cycleCount = _cycleCount + 1;
+        }
+    }
+
+    _currentPolarity = !_currentPolarity;
 }
 
 void SignalGenerator::outputOff() {
-    ledcWrite(PWM_CHANNEL_A, 0);
-    ledcWrite(PWM_CHANNEL_B, 0);
+    ledcWrite(DRIVER_PWM_A, 0);
+    ledcWrite(DRIVER_PWM_B, 0);
 }
 
 void SignalGenerator::updateCurrentReading() {

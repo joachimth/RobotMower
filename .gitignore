@@ -18,6 +18,7 @@ lib/readme.txt
 
 # Credentials (VIGTIGT - må ikke committes!)
 src/config/Credentials.h
+perimeterwire_sender/src/config/Credentials.h
 
 # macOS
 .DS_Store

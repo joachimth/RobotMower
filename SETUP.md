@@ -23,18 +23,11 @@ Denne guide gennemgår hele opsætningsprocessen fra bunden - fra software insta
 
 ### Trin 1.2: ESP32 Board Support
 
-1. Åbn **File → Preferences** (eller Arduino IDE → Settings på Mac)
-2. I feltet "Additional Board Manager URLs", tilføj:
+1. Åbn **Tools → Board → Boards Manager**
+2. Søg efter "esp32"
+3. Installer **esp32** by **Espressif Systems**, version 3.3.x
 
-```
-https://github.com/Heltec-Aaron-Lee/WiFi_Kit_series/releases/download/0.0.7/package_heltec_esp32_index.json
-```
-
-3. Klik OK
-4. Åbn **Tools → Board → Boards Manager**
-5. Søg efter "Heltec ESP32"
-6. Installer "Heltec ESP32 Dev-Boards"
-7. Vent på installation færdig
+Det nemmeste er at bruge PlatformIO i stedet: `pio run -t upload` henter selv de rigtige versioner.
 
 ### Trin 1.3: Installér Required Libraries
 
@@ -42,18 +35,16 @@ https://github.com/Heltec-Aaron-Lee/WiFi_Kit_series/releases/download/0.0.7/pack
 
 #### Core Libraries
 
-⚠️ **VIGTIGT**: Til ESP32-S3 skal du bruge ESP32Async versionerne (aktivt vedligeholdt)!
+⚠️ **VIGTIGT**: Brug ESP32Async versionerne (aktivt vedligeholdt)!
 
 - **AsyncTCP** by **ESP32Async** (mathieucarbou)
   - GitHub: https://github.com/ESP32Async/AsyncTCP
-  - Dette er den opdaterede fork til ESP32-S3
   - ⚠️ IKKE "me-no-dev" versionen (ikke længere vedligeholdt)
   - ⚠️ IKKE "dvarrel" versionen!
   - **SKAL installeres manuelt** (ikke i Library Manager)
 
 - **ESPAsyncWebServer** by **ESP32Async** (mathieucarbou)
   - GitHub: https://github.com/ESP32Async/ESPAsyncWebServer
-  - Dette er den opdaterede fork til ESP32-S3
   - ⚠️ IKKE "me-no-dev" versionen (ikke længere vedligeholdt)
   - ⚠️ IKKE "lacamera" versionen!
   - ⚠️ IKKE "ESP_Async_WebServer" (med underscores)!
@@ -63,20 +54,7 @@ https://github.com/Heltec-Aaron-Lee/WiFi_Kit_series/releases/download/0.0.7/pack
   - Denne findes i Library Manager
   - Version 7.x virker også
 
-#### Sensor Libraries
-Vælg ÉN af følgende IMU libraries:
-- **MPU9250** by **hideakitai** (Hideaki Tai) - Anbefalet til 9-axis
-  ELLER
-- **MPU6050** by **Electronic Cats** - God til 6-axis
-  ELLER
-- **Adafruit MPU6050** by **Adafruit** - Alternativ til 6-axis
-
-#### Display Library
-- **U8g2** by **olikraus** (Oliver Kraus)
-  - Komplet navn: "U8g2 by oliver"
-
-#### Heltec Library
-- Allerede inkluderet i Heltec ESP32 board package fra trin 1.2
+IMU'en læses direkte over I2C, så der skal ikke bruges et MPU library.
 
 ### ⚠️ VIGTIGT - Verificér Udviklere
 
@@ -95,7 +73,7 @@ Forkerte libraries vil give compile errors.
 **Eksempel - AsyncTCP**:
 ```
 ❌ AsyncTCP by dvarrel           <- FORKERT!
-❌ AsyncTCP by me-no-dev         <- FORÆLDET (ikke til ESP32-S3)!
+❌ AsyncTCP by me-no-dev         <- FORÆLDET!
 ✅ AsyncTCP by ESP32Async        <- KORREKT! (Manuel installation)
 ```
 
@@ -103,7 +81,7 @@ Forkerte libraries vil give compile errors.
 ```
 ❌ ESPAsyncWebServer by lacamera       <- FORKERT!
 ❌ ESP_Async_WebServer (med _)         <- FORKERT!
-❌ ESPAsyncWebServer by me-no-dev      <- FORÆLDET (ikke til ESP32-S3)!
+❌ ESPAsyncWebServer by me-no-dev      <- FORÆLDET!
 ✅ ESPAsyncWebServer by ESP32Async     <- KORREKT! (Manuel installation)
 ```
 
@@ -149,7 +127,7 @@ git clone https://github.com/ESP32Async/ESPAsyncWebServer.git
 
 ### Trin 1.4: Verificér Installation
 
-1. Vælg **Tools → Board → Heltec ESP32 Arduino → WiFi Kit 32 (V3)**
+1. Vælg **Tools → Board → esp32 → ESP32 Dev Module**
 2. Hvis boardet vises, er installationen succesfuld ✅
 
 ---
@@ -160,7 +138,7 @@ git clone https://github.com/ESP32Async/ESPAsyncWebServer.git
 
 Check at du har alle komponenter fra [HARDWARE.md](HARDWARE.md):
 
-- [ ] Heltec WiFi Kit 32 V3
+- [ ] ESP32-WROOM-32U (38-pin)
 - [ ] 2x Double BTS7960 43A H-Bridge Motor Driver
 - [ ] 2x DC Gear Motors (18V)
 - [ ] 3x HC-SR04 Ultralyd Sensorer
@@ -174,104 +152,56 @@ Check at du har alle komponenter fra [HARDWARE.md](HARDWARE.md):
 
 ### Trin 2.2: Motor Driver Forbindelser (BTS7960)
 
-Følg [PINOUT.md](PINOUT.md) for detaljerede forbindelser.
-
-#### Venstre Motor (BTS7960) → ESP32 Forbindelser:
-```
-BTS7960                   ESP32-S3
-─────────────────────────────────────
-RPWM (fremad PWM)    →    GPIO 5
-LPWM (baglæns PWM)   →    GPIO 19
-R_EN (fremad enable) →    GPIO 18
-L_EN (baglæns enable)→    GPIO 17
-R_IS (strømsensor)   →    GPIO 2  (ADC)
-L_IS (strømsensor)   →    GPIO 3  (ADC)
-
-VCC (logic)          →    3.3V
-GND                  →    GND
-
-B+ (motor power)     →    18V+ (5S LiPo)
-B- (motor power)     →    18V- (5S LiPo)
-M+, M-               →    Venstre motor
-```
-
-#### Højre Motor (BTS7960) → ESP32 Forbindelser:
-```
-BTS7960                   ESP32-S3
-─────────────────────────────────────
-RPWM (fremad PWM)    →    GPIO 16
-LPWM (baglæns PWM)   →    GPIO 15
-R_EN (fremad enable) →    GPIO 4
-L_EN (baglæns enable)→    GPIO 6
-R_IS (strømsensor)   →    GPIO 7  (ADC)
-L_IS (strømsensor)   →    GPIO 8  (ADC)
-
-VCC (logic)          →    3.3V
-GND                  →    GND
-
-B+ (motor power)     →    18V+ (5S LiPo)
-B- (motor power)     →    18V- (5S LiPo)
-M+, M-               →    Højre motor
-```
+| BTS7960 | Venstre motor | Højre motor |
+|---------|---------------|-------------|
+| RPWM (fremad) | GPIO 32 | GPIO 27 |
+| LPWM (baglæns) | GPIO 33 | GPIO 14 |
+| R_EN | GPIO 25 | GPIO 18 |
+| L_EN | GPIO 26 | GPIO 13 |
+| R_IS (strøm) | GPIO 34 | GPIO 36 (VP) |
+| L_IS (strøm) | GPIO 35 | GPIO 39 (VN) |
+| VCC | 3.3V | 3.3V |
+| GND | GND | GND |
+| B+ / B- | 5S LiPo + / - | 5S LiPo + / - |
+| M+ / M- | Venstre motor | Højre motor |
 
 ⚠️ **VIGTIGT**:
 - Husk fælles GND mellem ESP32, begge BTS7960 drivers og batteri!
-- BTS7960 logic (VCC) forbindes til 3.3V fra ESP32
-- BTS7960 motor power (B+/B-) forbindes til 18V fra 5S LiPo
-- R_EN og L_EN skal være HIGH for at enable driveren
-- ALDRIG sæt både RPWM og LPWM højt samtidigt!
-- Current sense pins (R_IS, L_IS) giver 10mV/A output
+- Brug ALDRIG GPIO 6-11. De er forbundet til flash hukommelsen.
+- Strømmålingens skala (10 mV/A) er ikke målt efter på robotten. Koden advarer kun om høj strøm, den stopper ikke motorerne. Brug en sikring.
 
-### Trin 2.3: Sensor Forbindelser
+### Trin 2.3: Sensor Forbindelser (HC-SR04)
 
-#### Venstre Sensor (HC-SR04):
-```
-Sensor          ESP32-S3
-─────────────────────────
-VCC        →    5V (eller 3.3V)
-TRIG       →    GPIO 21
-ECHO       →    GPIO 47
-GND        →    GND
-```
+| Sensor | TRIG | ECHO |
+|--------|------|------|
+| Venstre | GPIO 15 | GPIO 2 |
+| Midter | GPIO 4 | GPIO 16 |
+| Højre | GPIO 17 | GPIO 5 |
 
-#### Midter Sensor:
-```
-VCC        →    5V
-TRIG       →    GPIO 48
-ECHO       →    GPIO 35
-GND        →    GND
-```
+VCC går til 5V og GND til GND.
 
-#### Højre Sensor:
-```
-VCC        →    5V
-TRIG       →    GPIO 36
-ECHO       →    GPIO 37
-GND        →    GND
-```
+⚠️ **ECHO giver 5V, men ESP32 tåler kun 3.3V.** Sæt en spændingsdeler på hver ECHO ledning: ECHO → 1kΩ → GPIO, og 2kΩ fra GPIO til GND.
 
 ### Trin 2.4: IMU Forbindelser (MPU-6050/9250)
 
-```
-MPU         ESP32-S3
-──────────────────────
-VCC    →    3.3V
-GND    →    GND
-SCL    →    GPIO 42
-SDA    →    GPIO 41
-```
+| MPU | ESP32 |
+|-----|-------|
+| VCC | 3.3V |
+| GND | GND |
+| SCL | GPIO 22 |
+| SDA | GPIO 21 |
 
 ⚠️ **OBS**: Brug ALTID 3.3V til IMU, IKKE 5V!
 
+Montér IMU'en vandret og skruet fast, med X-aksen pegende fremad.
+
 ### Trin 2.5: Klippermotor Relay
 
-```
-Relay       ESP32-S3
-──────────────────────
-VCC    →    5V
-GND    →    GND
-IN     →    GPIO 38
-```
+| Relay | ESP32 |
+|-------|-------|
+| VCC | 5V |
+| GND | GND |
+| IN | GPIO 23 |
 
 Relay kontakter:
 ```
@@ -282,12 +212,13 @@ Klippermotor -      → Batteri -
 
 ### Trin 2.6: Batteri Monitoring
 
-Voltage Divider til batteri monitoring:
 ```
 Batteri + → [R1: 10kΩ] → [Målepunkt] → [R2: 2.2kΩ] → GND
                             ↓
-                        ESP32 GPIO 1 (ADC)
+                     ADC1 pin på ESP32
 ```
+
+⚠️ Koden bruger som standard GPIO 19, som ikke kan måle spænding. Batterimåling er derfor slået fra, indtil ledningen flyttes til en ADC1 pin (GPIO 32-39) og `BATTERY_PIN` rettes. Se [PINOUT.md](PINOUT.md).
 
 ⚠️ **VIGTIGT**: Verificér at spændingen ved målepunktet ALDRIG overstiger 3.3V!
 
@@ -308,7 +239,7 @@ Motor        Motor          ESP32   Sensorer Relay
 (18V)        (18V)          VIN(5V) (5V)    (5V)
     │             │                    │
     │             │              Voltage Divider
-    │             │              → GPIO 1 (ADC)
+    │             │              → ADC1 pin
     │             │
 Klippermotor (18V via relay)
 ```
@@ -327,7 +258,7 @@ Klippermotor (18V via relay)
 1. Før tilslutning af batteri, **dobbelttjek alle forbindelser**
 2. Fjern klippermotor under test!
 3. Tilslut USB til ESP32
-4. Verificér at ESP32 tænder (OLED lyser)
+4. Verificér at ESP32 tænder
 5. Upload en simpel "blink" sketch for at teste
 6. Hvis OK, frakobl USB
 7. Tilslut batteri (uden klippermotor)
@@ -341,12 +272,12 @@ Klippermotor (18V via relay)
 ### Trin 3.1: Download Projekt
 
 1. Download eller clone projektet
-2. Åbn `RobotMower.ino` i Arduino IDE
+2. Åbn projektet i PlatformIO, eller `RobotMower.ino` i Arduino IDE
 3. Verificér at alle filer loader korrekt
 
 ### Trin 3.2: WiFi Credentials
 
-1. Naviger til `config/` mappen
+1. Naviger til `src/config/` mappen
 2. Kopiér `Credentials.h.example` → `Credentials.h`
 3. Åbn `Credentials.h` og indtast dit WiFi:
 
@@ -357,7 +288,7 @@ Klippermotor (18V via relay)
 
 ### Trin 3.3: Pin Konfiguration
 
-Åbn `config/Config.h` og verificér pin definitioner:
+Åbn `src/config/Config.h` og verificér pin definitioner:
 
 - Tjek at pins matcher dine fysiske forbindelser
 - Juster hvis du har brugt andre pins
@@ -371,8 +302,8 @@ I `Config.h`, juster følgende efter dit setup:
 #define OBSTACLE_THRESHOLD          30     // cm (juster efter behov)
 
 // Motor hastigheder (test med lave værdier først!)
-#define MOTOR_CRUISE_SPEED          200    // Start med lav hastighed
-#define MOTOR_TURN_SPEED            180
+#define MOTOR_CRUISE_SPEED          133    // Maks er 170 (12V motorer på 18V)
+#define MOTOR_TURN_SPEED            120
 
 // Batteri (juster efter dit batteri)
 #define BATTERY_MAX_VOLTAGE         12.6   // 3S LiPo fuld
@@ -384,11 +315,13 @@ I `Config.h`, juster følgende efter dit setup:
 #define BATTERY_R2                  2200.0   // 2.2kΩ
 ```
 
+Forhindringsafstand, hastighed og rækkebredde kan også ændres i web interfacet. De gemmes på robotten.
+
 ### Trin 3.5: Enable/Disable Features
 
 ```cpp
 // Feature flags - deaktivér hvis hardware ikke er tilsluttet
-#define ENABLE_DISPLAY              true
+#define ENABLE_DISPLAY              false  // Bruges ikke
 #define ENABLE_IMU                  true
 #define ENABLE_WEBSOCKET            true
 
@@ -412,14 +345,12 @@ I `Config.h`, juster følgende efter dit setup:
 ### Trin 4.2: Board Konfiguration
 
 ```
-Tools → Board: "WiFi Kit 32 (V3)"
+Tools → Board: "ESP32 Dev Module"
 Tools → Upload Speed: "921600"
 Tools → CPU Frequency: "240MHz"
-Tools → Flash Frequency: "80MHz"
-Tools → Flash Mode: "QIO"
-Tools → Flash Size: "8MB"
-Tools → Partition Scheme: "Default 4MB..."
-Tools → Core Debug Level: "None" (eller "Info" for debug)
+Tools → Flash Size: "4MB"
+Tools → Partition Scheme: "Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"
+Tools → Core Debug Level: "None"
 ```
 
 ### Trin 4.3: Upload
@@ -428,6 +359,9 @@ Tools → Core Debug Level: "None" (eller "Info" for debug)
 2. Vælg korrekt **Port** under Tools → Port
 3. Klik **Upload** knappen (→)
 4. Vent på upload færdig (ca. 30-60 sekunder)
+5. Upload også web interfacet (mappen `data/`). Med PlatformIO: `pio run -t uploadfs`
+
+Med PlatformIO er firmwaren `pio run -t upload`.
 
 ### Trin 4.4: Serial Monitor Test
 
@@ -437,7 +371,7 @@ Tools → Core Debug Level: "None" (eller "Info" for debug)
 
 ```
 ============================================
-   ROBOT PLÆNEKLIPPER - ESP32-S3
+   ROBOT PLÆNEKLIPPER - ESP32-WROOM-32U
 ============================================
 [INFO] System starting...
 [INFO] Logger initialized
@@ -459,7 +393,7 @@ Tools → Core Debug Level: "None" (eller "Info" for debug)
 **Via Serial Monitor:**
 1. Placer robot på flad, stabil overflade
 2. I Serial Monitor, vent på opstart
-3. Robotten logger: "!!! IMPORTANT: Run calibration before use !!!"
+3. Gyroen kalibreres automatisk ved hver opstart
 
 **Via Web Interface:**
 1. Åbn browser: `http://robot-mower.local` (eller IP adressen)
@@ -487,26 +421,12 @@ Test hver sensor individuelt:
 
 **Test via Web Interface:**
 1. Åbn web interface
-2. Klik "Start" (robotten går i MOWING state)
-3. Verificér at begge motorer kører
-4. Klik "Stop"
-5. Motorer skal stoppe øjeblikkeligt
+2. Hold "Frem" nede og verificér at begge hjul kører fremad
+3. Slip knappen. Motorerne skal stoppe med det samme
+4. Hold "Venstre" nede. Højre hjul skal køre fremad og venstre baglæns
+5. Drej robotten med uret i hånden. Heading skal stige
 
-**Tjek i Serial Monitor:**
-```
-[Motors] Set speed - Left: 200, Right: 200
-```
-
-### Trin 5.4: Display Test
-
-Hvis OLED display er tilsluttet:
-1. Ved opstart vises splash screen "ROBOT MOWER v1.0 Ready"
-2. Efter WiFi forbindelse vises WiFi info
-3. Derefter vises status med:
-   - State
-   - Battery
-   - Heading
-   - Kompas
+Passer retningerne ikke, kan robotten ikke holde kursen. Byt da motorens to ledninger (M+ og M-), eller vend IMU'en.
 
 ---
 
@@ -524,7 +444,6 @@ Før første kørsel:
 - [ ] Web interface tilgængeligt
 - [ ] **Klippermotor IKKE tilsluttet** (første test)
 - [ ] Test område ryddet for forhindringer
-- [ ] Safety lock deaktiveret i web interface
 
 ### Trin 6.2: Kontrolleret Test
 
@@ -574,7 +493,7 @@ Når drive motorer fungerer korrekt:
 
 1. Sluk robot
 2. Tilslut klippermotor til relay
-3. Deaktivér safety lock i web interface
+3. Kniven er låst ved opstart. Tryk "Lås kniven op" i web interfacet lige før start. Den låses igen hver gang robotten stopper
 4. Tænd robot
 5. Start i lille afgrænset område
 6. Hold afstand!
@@ -639,8 +558,7 @@ Pull den seneste version fra git eller opdater `web/WebAPI.h`.
 ### Problem: Motor drejer forkert retning
 
 **Løsning:**
-1. Byt IN1/IN2 forbindelser for den pågældende motor
-2. ELLER byt motor ledninger (+/-)
+Byt den pågældende motors to ledninger (M+ og M-)
 
 ### Problem: IMU drifter meget
 

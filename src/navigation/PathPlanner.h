@@ -109,6 +109,11 @@ public:
     bool isTurning();
 
     /**
+     * Tjek om et mønster er i gang
+     */
+    bool isActive() const { return patternActive; }
+
+    /**
      * Signalerer at perimeter grænse er nået
      * Afslutter nuværende række og forbereder drejning
      */
@@ -145,7 +150,8 @@ private:
 
     // Distance tracking
     float distanceTraveled;   // Afstand kørt i nuværende række
-    unsigned long rowStartTime; // Tidspunkt for række start
+    unsigned long rowDriveTime;  // Tid kørt i rækken (ms), uden pauser og undvigelser
+    unsigned long lastUpdateTime;
 
     // State
     bool patternActive;

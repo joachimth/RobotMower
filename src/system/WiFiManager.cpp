@@ -1,4 +1,5 @@
 #include "WiFiManager.h"
+#include "../config/Credentials.h"
 
 WiFiManager::WiFiManager() {
     dnsServer = nullptr;
@@ -46,6 +47,22 @@ void WiFiManager::update() {
     // Hvis i AP mode, håndter DNS server
     if (apMode && dnsServer != nullptr) {
         dnsServer->processNextRequest();
+
+        // Kom det kendte netværk tilbage? Prøv sjældnere når nogen bruger portalen,
+        // men giv aldrig op: en telefon kan hænge på hotspottet af sig selv.
+        if (hasCredentials) {
+            if (WiFi.status() == WL_CONNECTED) {
+                Logger::info("WiFi is back - leaving AP mode");
+                stopCaptivePortal();
+                WiFi.mode(WIFI_STA);
+                failedAttempts = 0;
+            } else if (millis() - lastReconnectAttempt >
+                       (unsigned long)(WiFi.softAPgetStationNum() == 0 ? AP_RETRY_INTERVAL : AP_RETRY_INTERVAL_IN_USE)) {
+                lastReconnectAttempt = millis();
+                WiFi.mode(WIFI_AP_STA);
+                startConnect();
+            }
+        }
         return;
     }
 
@@ -66,7 +83,7 @@ void WiFiManager::update() {
                     // Start forsøget og returnér straks. Resultatet tjekkes næste
                     // gang, så motorerne ikke kører ustyret mens vi venter.
                     WiFi.disconnect();
-                    WiFi.begin(storedSSID.c_str(), storedPassword.c_str());
+                    startConnect();
                 }
             }
         } else {
@@ -84,9 +101,9 @@ bool WiFiManager::saveCredentials(const String& ssid, const String& password) {
 
     preferences.begin("wifi", false); // Read/write mode
 
-    bool success = true;
-    success &= preferences.putString("ssid", ssid);
-    success &= preferences.putString("password", password);
+    // putString returnerer antal bytes. Tomt password (åbent netværk) er gyldigt.
+    bool success = preferences.putString("ssid", ssid) > 0;
+    success = (preferences.putString("password", password) > 0 || password.length() == 0) && success;
 
     preferences.end();
 
@@ -107,6 +124,7 @@ void WiFiManager::clearCredentials() {
 
     preferences.begin("wifi", false);
     preferences.clear();
+    preferences.putBool("ignoreDefault", true); // Ellers forbinder robotten bare igen
     preferences.end();
 
     storedSSID = "";
@@ -385,7 +403,11 @@ String WiFiManager::getCaptivePortalHTML() {
             btn.textContent = '🔄 Scanner...';
 
             try {
-                const response = await fetch('/wifi/scan');
+                let response = await fetch('/wifi/scan');
+                for (let i = 0; response.status === 202 && i < 15; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    response = await fetch('/wifi/scan');
+                }
                 const networks = await response.json();
 
                 const select = document.getElementById('ssid');
@@ -496,10 +518,31 @@ bool WiFiManager::loadCredentials() {
     storedSSID = preferences.getString("ssid", "");
     storedPassword = preferences.getString("password", "");
 
+    bool ignoreDefault = preferences.getBool("ignoreDefault", false);
+
     preferences.end();
+
+    if (!ignoreDefault && String(WIFI_SSID) != "DitWiFiNavn") {
+        defaultSSID = WIFI_SSID;
+        defaultPassword = WIFI_PASSWORD;
+    }
+    if (storedSSID.length() == 0) {
+        storedSSID = defaultSSID;
+        storedPassword = defaultPassword;
+    }
 
     hasCredentials = (storedSSID.length() > 0);
     return hasCredentials;
+}
+
+void WiFiManager::startConnect() {
+    // begin() har lige prøvet det gemte netværk, så start med det andet
+    useDefaultNext = !useDefaultNext && defaultSSID.length() > 0;
+    const String& ssid = useDefaultNext ? defaultSSID : storedSSID;
+    const String& password = useDefaultNext ? defaultPassword : storedPassword;
+
+    Logger::info("Connecting to WiFi: " + ssid);
+    WiFi.begin(ssid.c_str(), password.c_str());
 }
 
 void WiFiManager::setupCaptiveDNS() {

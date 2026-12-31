@@ -66,6 +66,11 @@ public:
     void emergencyStop();
 
     /**
+     * Ophæv nødstop, så motorerne kan bruges igen
+     */
+    void clearEmergencyStop();
+
+    /**
      * Tjek om motorerne kører
      * @return true hvis mindst én motor har hastighed > 0
      */

@@ -22,6 +22,8 @@ document.addEventListener('DOMContentLoaded', function() {
     initializeEventListeners();
     initializeWebSocket();
     startStatusUpdates();
+    loadSettings();
+    fetchLogs();
 });
 
 // Initialize canvas elements
@@ -43,7 +45,8 @@ function initializeEventListeners() {
     document.getElementById('btnStart').addEventListener('click', handleStart);
     document.getElementById('btnStop').addEventListener('click', handleStop);
     document.getElementById('btnPause').addEventListener('click', handlePause);
-    document.getElementById('btnCalibrate').addEventListener('click', handleCalibrate);
+    document.getElementById('btnCalibrate').addEventListener('click', handleCalibrateGyro);
+    document.getElementById('btnResetError').addEventListener('click', handleResetError);
 
     // IMU Calibration buttons
     document.getElementById('btnCalibrateGyro').addEventListener('click', handleCalibrateGyro);
@@ -66,6 +69,7 @@ function initializeEventListeners() {
     // Cutting motor control
     document.getElementById('btnCuttingStart').addEventListener('click', handleCuttingStart);
     document.getElementById('btnCuttingStop').addEventListener('click', handleCuttingStop);
+    document.getElementById('btnBladeLock').addEventListener('click', handleBladeLock);
 
     // Logs controls
     document.getElementById('btnClearLogs').addEventListener('click', clearLogs);
@@ -197,7 +201,48 @@ function updateConnectionStatus(connected) {
 
 // Start periodic status updates via HTTP
 function startStatusUpdates() {
-    updateInterval = setInterval(fetchStatus, 1000); // Every 1 second
+    // Status kommer over WebSocket. HTTP bruges kun når den er nede.
+    updateInterval = setInterval(function() {
+        if (!wsConnected) {
+            fetchStatus();
+        }
+    }, 1000);
+    setInterval(fetchLogs, 3000);
+}
+
+// Hent robottens egne log beskeder
+let lastRobotLog = null; // { timestamp, message } for den nyeste viste
+let fetchingLogs = false;
+
+async function fetchLogs() {
+    if (fetchingLogs) {
+        return;
+    }
+    fetchingLogs = true;
+    try {
+        const response = await fetch('/api/logs?count=50');
+        if (response.ok) {
+            const entries = await response.json(); // Nyeste først
+            let count = entries.length;
+            if (lastRobotLog) {
+                const seen = entries.findIndex(e =>
+                    e.timestamp === lastRobotLog.timestamp && e.message === lastRobotLog.message);
+                if (seen >= 0) {
+                    count = seen;
+                }
+            }
+            for (let i = count - 1; i >= 0; i--) {
+                addLog(entries[i].level, 'Robot: ' + entries[i].message);
+            }
+            if (entries.length > 0) {
+                lastRobotLog = entries[0];
+            }
+        }
+    } catch(e) {
+        console.error('Error fetching logs:', e);
+    } finally {
+        fetchingLogs = false;
+    }
 }
 
 // Fetch status from API
@@ -217,7 +262,11 @@ async function fetchStatus() {
 function updateDashboard(data) {
     // State
     if (data.state) {
-        document.getElementById('robotState').textContent = data.state;
+        document.getElementById('robotState').textContent = data.error ? `${data.state}: ${data.error}` : data.state;
+        if (data.cutting) {
+            showBlade(data.cutting);
+        }
+        document.getElementById('btnResetError').classList.toggle('hidden', data.state !== 'ERROR');
     }
 
     // Battery
@@ -438,69 +487,68 @@ function clearLogs() {
 }
 
 // Control button handlers
-async function handleStart() {
+async function sendCommand(url, successText, errorText) {
     try {
-        const response = await fetch('/api/start', { method: 'POST' });
+        const response = await fetch(url, { method: 'POST' });
         if (response.ok) {
-            addLog('info', 'Start kommando sendt');
+            addLog('info', successText);
+        } else {
+            const data = await response.json().catch(() => ({}));
+            addLog('error', `${errorText}: ${data.error || response.status}`);
         }
     } catch(e) {
-        addLog('error', 'Fejl ved start kommando');
+        addLog('error', `${errorText}: ${e.message}`);
     }
 }
 
-async function handleStop() {
-    try {
-        const response = await fetch('/api/stop', { method: 'POST' });
-        if (response.ok) {
-            addLog('info', 'Stop kommando sendt');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved stop kommando');
-    }
+function handleStart() { sendCommand('/api/start', 'Start kommando sendt', 'Fejl ved start'); }
+function handleStop() {
+    driveId++; // Stop også en manuel kørsel der er i gang
+    driving = false;
+    cuttingId++;
+    sendCommand('/api/stop', 'Stop kommando sendt', 'Fejl ved stop');
+}
+function handlePause() { sendCommand('/api/pause', 'Pause kommando sendt', 'Fejl ved pause'); }
+function handleResetError() { sendCommand('/api/reset-error', 'Fejl nulstillet', 'Kunne ikke nulstille fejl'); }
+
+function showSettings(data) {
+    document.getElementById('obstacleThreshold').value = data.obstacleThreshold;
+    document.getElementById('rowWidth').value = data.rowWidth;
+    document.getElementById('motorSpeed').value = data.motorCruiseSpeed;
+    document.getElementById('motorSpeedValue').textContent = data.motorCruiseSpeed;
 }
 
-async function handlePause() {
+async function loadSettings() {
     try {
-        const response = await fetch('/api/pause', { method: 'POST' });
+        const response = await fetch('/api/settings');
         if (response.ok) {
-            addLog('info', 'Pause kommando sendt');
+            showSettings(await response.json());
         }
     } catch(e) {
-        addLog('error', 'Fejl ved pause kommando');
-    }
-}
-
-async function handleCalibrate() {
-    try {
-        const response = await fetch('/api/calibrate', { method: 'POST' });
-        if (response.ok) {
-            addLog('info', 'Kalibrering startet');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved kalibrering');
+        addLog('error', 'Kunne ikke hente indstillinger');
     }
 }
 
 // Save settings
 async function handleSaveSettings() {
-    const settings = {
-        obstacleThreshold: document.getElementById('obstacleThreshold').value,
-        rowWidth: document.getElementById('rowWidth').value,
-        motorSpeed: document.getElementById('motorSpeed').value
+    const body = {
+        obstacleThreshold: Number(document.getElementById('obstacleThreshold').value),
+        rowWidth: Number(document.getElementById('rowWidth').value),
+        motorCruiseSpeed: Number(document.getElementById('motorSpeed').value)
     };
 
     try {
         const response = await fetch('/api/settings', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(settings)
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
         });
 
         if (response.ok) {
+            showSettings(await response.json()); // Robotten kan have begrænset værdierne
             addLog('info', 'Indstillinger gemt');
+        } else {
+            addLog('error', 'Indstillinger blev ikke gemt');
         }
     } catch(e) {
         addLog('error', 'Fejl ved gem indstillinger');
@@ -509,96 +557,68 @@ async function handleSaveSettings() {
 
 // Manual Control Functions
 
-async function handleManualForward() {
-    const speed = document.getElementById('manualSpeed').value;
-    try {
-        const response = await fetch('/api/manual/forward', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: `speed=${speed}`
-        });
+const DRIVE_NAMES = {
+    forward: 'Kører fremad',
+    backward: 'Kører tilbage',
+    left: 'Drejer til venstre',
+    right: 'Drejer til højre'
+};
+const DRIVE_REPEAT_MS = 300; // Robotten stopper selv efter 1 sekund uden kommando
 
-        if (response.ok) {
-            addLog('info', `Kører fremad med hastighed ${speed}`);
-        } else {
-            addLog('error', 'Fejl ved fremad kommando');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved fremad kommando: ' + e.message);
+let driveId = 0; // Skifter ved hver ny kørsel eller stop
+let driving = false;
+
+async function sendDrive(action, speed) {
+    const response = await fetch(`/api/manual/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `speed=${speed}`,
+        signal: AbortSignal.timeout(2000)
+    });
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.error || `HTTP ${response.status}`);
     }
 }
 
-async function handleManualBackward() {
+async function startDriving(action) {
+    const id = ++driveId;
+    driving = true;
     const speed = document.getElementById('manualSpeed').value;
-    try {
-        const response = await fetch('/api/manual/backward', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: `speed=${speed}`
-        });
+    addLog('info', `${DRIVE_NAMES[action]} med hastighed ${speed}`);
 
-        if (response.ok) {
-            addLog('info', `Kører tilbage med hastighed ${speed}`);
-        } else {
-            addLog('error', 'Fejl ved tilbage kommando');
+    try {
+        while (id === driveId) {
+            await sendDrive(action, speed);
+            if (id !== driveId) {
+                break;
+            }
+            await new Promise(resolve => setTimeout(resolve, DRIVE_REPEAT_MS));
         }
     } catch(e) {
-        addLog('error', 'Fejl ved tilbage kommando: ' + e.message);
+        addLog('error', 'Fejl ved manuel kørsel: ' + e.message);
+        if (id === driveId) {
+            driveId++;
+            driving = false;
+        }
+    }
+
+    // En kommando der var undervejs kan være nået frem efter stop
+    if (!driving) {
+        fetch('/api/manual/stop', { method: 'POST' }).catch(() => {});
     }
 }
 
-async function handleManualLeft() {
-    const speed = document.getElementById('manualSpeed').value;
-    try {
-        const response = await fetch('/api/manual/left', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: `speed=${speed}`
-        });
-
-        if (response.ok) {
-            addLog('info', `Drejer til venstre med hastighed ${speed}`);
-        } else {
-            addLog('error', 'Fejl ved venstre kommando');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved venstre kommando: ' + e.message);
-    }
-}
-
-async function handleManualRight() {
-    const speed = document.getElementById('manualSpeed').value;
-    try {
-        const response = await fetch('/api/manual/right', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: `speed=${speed}`
-        });
-
-        if (response.ok) {
-            addLog('info', `Drejer til højre med hastighed ${speed}`);
-        } else {
-            addLog('error', 'Fejl ved højre kommando');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved højre kommando: ' + e.message);
-    }
-}
+function handleManualForward() { startDriving('forward'); }
+function handleManualBackward() { startDriving('backward'); }
+function handleManualLeft() { startDriving('left'); }
+function handleManualRight() { startDriving('right'); }
 
 async function handleManualStop() {
+    driveId++;
+    driving = false;
     try {
-        const response = await fetch('/api/manual/stop', {
-            method: 'POST'
-        });
-
+        const response = await fetch('/api/manual/stop', { method: 'POST' });
         if (response.ok) {
             addLog('info', 'Stoppet');
         } else {
@@ -609,36 +629,61 @@ async function handleManualStop() {
     }
 }
 
-async function handleCuttingStart() {
-    try {
-        const response = await fetch('/api/cutting/start', {
-            method: 'POST'
-        });
+const CUTTING_REPEAT_MS = 1000; // Robotten stopper selv kniven efter 3 sekunder uden kommando
+let cuttingId = 0;
+let bladeLocked = true;
 
-        if (response.ok) {
-            addLog('info', 'Klippemotor startet');
-        } else {
-            addLog('error', 'Fejl ved start af klippemotor');
+async function handleCuttingStart() {
+    const id = ++cuttingId;
+    let started = false;
+
+    while (id === cuttingId) {
+        try {
+            const response = await fetch('/api/cutting/start', {
+                method: 'POST',
+                signal: AbortSignal.timeout(2000)
+            });
+            if (id !== cuttingId) {
+                return;
+            }
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                addLog(started ? 'warn' : 'error', 'Klippemotor kører ikke: ' + (data.error || response.status));
+                return;
+            }
+            if (!started) {
+                addLog('info', 'Klippemotor startet');
+                started = true;
+            }
+        } catch(e) {
+            // Start ikke kniven igen af sig selv når forbindelsen kommer tilbage
+            addLog('error', 'Ingen kontakt - kniven stopper selv: ' + e.message);
+            return;
         }
-    } catch(e) {
-        addLog('error', 'Fejl ved start af klippemotor: ' + e.message);
+        await new Promise(resolve => setTimeout(resolve, CUTTING_REPEAT_MS));
     }
 }
 
-async function handleCuttingStop() {
-    try {
-        const response = await fetch('/api/cutting/stop', {
-            method: 'POST'
-        });
+function handleCuttingStop() {
+    cuttingId++;
+    sendCommand('/api/cutting/stop', 'Kniven er stoppet og låst', 'Fejl ved stop af klippemotor');
+}
 
-        if (response.ok) {
-            addLog('info', 'Klippemotor stoppet');
-        } else {
-            addLog('error', 'Fejl ved stop af klippemotor');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved stop af klippemotor: ' + e.message);
+function handleBladeLock() {
+    if (!bladeLocked) {
+        handleCuttingStop();
+        return;
     }
+    if (confirm('Lås kniven op? Den starter, når du trykker Start. Hold mennesker og dyr væk.')) {
+        sendCommand('/api/cutting/unlock', 'Kniven er låst op', 'Kniven kunne ikke låses op');
+    }
+}
+
+function showBlade(cutting) {
+    bladeLocked = cutting.safetyLocked;
+    document.getElementById('bladeStatus').textContent =
+        cutting.running ? 'Kører' : (bladeLocked ? 'Låst' : 'Låst op');
+    document.getElementById('btnBladeLock').textContent = bladeLocked ? 'Lås kniven op' : 'Lås kniven';
 }
 
 // Keyboard Control Handler
@@ -734,8 +779,9 @@ async function handleCalibrateGyro() {
         if (response.ok) {
             addLog('info', 'Gyro kalibrering startet');
         } else {
+            const data = await response.json().catch(() => ({}));
             hideCalibrationModal();
-            addLog('error', 'Fejl ved start af gyro kalibrering');
+            addLog('error', data.error || 'Fejl ved start af gyro kalibrering');
         }
     } catch(e) {
         hideCalibrationModal();
@@ -772,8 +818,7 @@ async function handleCalibrateMag() {
 // Handle Cancel Calibration
 function handleCancelCalibration() {
     hideCalibrationModal();
-    addLog('info', 'Kalibrering afbrudt af bruger');
-    // Note: Kalibrering på ESP32 fortsætter, men UI lukkes
+    addLog('info', 'Vinduet er lukket, men robotten gør kalibreringen færdig');
 }
 
 // Show Calibration Modal with progress
@@ -808,12 +853,11 @@ function showCalibrationModal(title, instructions, durationSec) {
 
         if (elapsed >= totalMs) {
             clearInterval(calibrationTimer);
-            document.getElementById('calStatusText').textContent = 'Kalibrering færdig!';
+            document.getElementById('calStatusText').textContent = 'Færdig - se resultatet i loggen';
 
             // Auto-hide after 2 seconds
             setTimeout(() => {
                 hideCalibrationModal();
-                addLog('info', 'Kalibrering gennemført');
             }, 2000);
         }
     }, intervalMs);

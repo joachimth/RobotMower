@@ -34,6 +34,8 @@ inline unsigned long millis() { return simMicros / 1000; }
 inline void delay(unsigned long ms) { simAdvance(ms * 1000); }
 inline void delayMicroseconds(unsigned long us) { simAdvance(us); }
 
+inline void feedLoopWDT() {}
+
 extern int simPwm[40];
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
