@@ -46,6 +46,20 @@ void WiFiManager::update() {
     // Hvis i AP mode, håndter DNS server
     if (apMode && dnsServer != nullptr) {
         dnsServer->processNextRequest();
+
+        // Kom det kendte netværk tilbage? Prøv kun når ingen bruger portalen.
+        if (hasCredentials) {
+            if (WiFi.status() == WL_CONNECTED) {
+                Logger::info("WiFi is back - leaving AP mode");
+                stopCaptivePortal();
+                WiFi.mode(WIFI_STA);
+                failedAttempts = 0;
+            } else if (millis() - lastReconnectAttempt > AP_RETRY_INTERVAL && WiFi.softAPgetStationNum() == 0) {
+                lastReconnectAttempt = millis();
+                WiFi.mode(WIFI_AP_STA);
+                WiFi.begin(storedSSID.c_str(), storedPassword.c_str());
+            }
+        }
         return;
     }
 
@@ -84,9 +98,9 @@ bool WiFiManager::saveCredentials(const String& ssid, const String& password) {
 
     preferences.begin("wifi", false); // Read/write mode
 
-    bool success = true;
-    success &= preferences.putString("ssid", ssid);
-    success &= preferences.putString("password", password);
+    // putString returnerer antal bytes. Tomt password (åbent netværk) er gyldigt.
+    bool success = preferences.putString("ssid", ssid) > 0;
+    success = (preferences.putString("password", password) > 0 || password.length() == 0) && success;
 
     preferences.end();
 
@@ -385,7 +399,11 @@ String WiFiManager::getCaptivePortalHTML() {
             btn.textContent = '🔄 Scanner...';
 
             try {
-                const response = await fetch('/wifi/scan');
+                let response = await fetch('/wifi/scan');
+                for (let i = 0; response.status === 202 && i < 15; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 1000));
+                    response = await fetch('/wifi/scan');
+                }
                 const networks = await response.json();
 
                 const select = document.getElementById('ssid');

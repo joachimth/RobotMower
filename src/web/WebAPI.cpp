@@ -5,21 +5,23 @@
 #include "../hardware/IMU.h"
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
+#include "../system/Settings.h"
 #if ENABLE_PERIMETER
 #include "../hardware/PerimeterReceiver.h"
 #include "../system/PerimeterClient.h"
 #endif
 
 // External kalibrerings funktioner fra main.cpp
-extern void requestGyroCalibration();
-extern void requestMagCalibration();
+extern bool requestGyroCalibration();
+extern bool requestMagCalibration();
+extern void requestErrorReset();
 
 // Manuel kørsel - udføres af loop() i main.cpp. Returnerer false i fejltilstand.
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
 
 static void sendErrorState(AsyncWebServerRequest *request) {
-    request->send(409, "application/json", "{\"error\":\"Robot in ERROR state - restart required\"}");
+    request->send(409, "application/json", "{\"error\":\"Robot in ERROR state - reset the error first\"}");
 }
 
 WebAPI::WebAPI() {
@@ -117,6 +119,24 @@ void WebAPI::setupRoutes() {
     // POST /api/settings
     server->on("/api/settings", HTTP_POST, [this](AsyncWebServerRequest *request) {
         handleUpdateSettings(request);
+    }, nullptr, [](AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {
+        // Saml body. Serveren frigiver selv _tempObject.
+        if (total > 1024) {
+            return;
+        }
+        if (index == 0 && request->_tempObject == nullptr) {
+            request->_tempObject = calloc(total + 1, 1);
+        }
+        if (request->_tempObject != nullptr) {
+            memcpy((char*)request->_tempObject + index, data, len);
+        }
+    });
+
+    // POST /api/reset-error
+    server->on("/api/reset-error", HTTP_POST, [](AsyncWebServerRequest *request) {
+        Logger::info("API: Error reset requested");
+        requestErrorReset();
+        request->send(200, "application/json", "{\"status\":\"reset\"}");
     });
 
     // Manuel kontrol endpoints
@@ -198,7 +218,10 @@ void WebAPI::handleGetStatus(AsyncWebServerRequest *request) {
 
 void WebAPI::handleStart(AsyncWebServerRequest *request) {
     if (stateManagerPtr != nullptr) {
-        stateManagerPtr->startMowing();
+        if (!stateManagerPtr->startMowing()) {
+            sendErrorState(request);
+            return;
+        }
         request->send(200, "application/json", "{\"status\":\"started\"}");
         Logger::info("API: Start mowing requested");
     } else {
@@ -228,7 +251,10 @@ void WebAPI::handlePause(AsyncWebServerRequest *request) {
 
 void WebAPI::handleCalibrate(AsyncWebServerRequest *request) {
     Logger::info("API: Gyro calibration requested");
-    requestGyroCalibration();
+    if (!requestGyroCalibration()) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"calibrating\",\"type\":\"gyro\"}");
 }
 
@@ -245,7 +271,10 @@ void WebAPI::handleCalibrateMag(AsyncWebServerRequest *request) {
     }
 
     Logger::info("API: Magnetometer calibration requested");
-    requestMagCalibration();
+    if (!requestMagCalibration()) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json",
         "{\"status\":\"calibrating\",\"type\":\"magnetometer\",\"duration\":30,\"instructions\":\"Rotate robot slowly in all directions\"}");
 }
@@ -267,17 +296,31 @@ void WebAPI::handleGetSettings(AsyncWebServerRequest *request) {
 }
 
 void WebAPI::handleUpdateSettings(AsyncWebServerRequest *request) {
-    // TODO: Implement settings update
-    request->send(200, "application/json", "{\"status\":\"updated\"}");
+    JsonDocument doc;
+    const char* body = (const char*)request->_tempObject;
+    if (body == nullptr || deserializeJson(doc, body) || !doc.is<JsonObject>()) {
+        request->send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
+        return;
+    }
+
+    // Felter der ikke er med beholder deres værdi
+    settings.update(
+        doc["obstacleThreshold"].isNull() ? settings.obstacleThreshold : doc["obstacleThreshold"].as<int>(),
+        doc["motorCruiseSpeed"].isNull() ? settings.cruiseSpeed : doc["motorCruiseSpeed"].as<int>(),
+        doc["rowWidth"].isNull() ? settings.rowWidth : doc["rowWidth"].as<int>());
+
+    Logger::info("API: Settings updated");
+    request->send(200, "application/json", createSettingsJSON()); // De faktiske værdier
 }
 
 String WebAPI::createStatusJSON() {
     // Opret JSON status objekt - øget størrelse for strømdata
-    StaticJsonDocument<768> doc;
+    JsonDocument doc;
 
     // State
     if (stateManagerPtr != nullptr) {
         doc["state"] = stateManagerPtr->getStateName();
+        doc["error"] = stateManagerPtr->hasError() ? stateManagerPtr->getErrorMessage() : String("");
         doc["timeInState"] = stateManagerPtr->getTimeInState();
     } else {
         doc["state"] = "UNKNOWN";
@@ -285,7 +328,7 @@ String WebAPI::createStatusJSON() {
 
     // Battery
     if (batteryPtr != nullptr) {
-        JsonObject battery = doc.createNestedObject("battery");
+        JsonObject battery = doc["battery"].to<JsonObject>();
         battery["voltage"] = batteryPtr->getVoltage();
         battery["percentage"] = batteryPtr->getPercentage();
         battery["isLow"] = batteryPtr->isLow();
@@ -294,7 +337,7 @@ String WebAPI::createStatusJSON() {
 
     // IMU
     if (imuPtr != nullptr) {
-        JsonObject imu = doc.createNestedObject("imu");
+        JsonObject imu = doc["imu"].to<JsonObject>();
         imu["heading"] = imuPtr->getHeading();
         imu["pitch"] = imuPtr->getPitch();
         imu["roll"] = imuPtr->getRoll();
@@ -310,7 +353,7 @@ String WebAPI::createStatusJSON() {
 
     // Sensors
     if (sensorsPtr != nullptr) {
-        JsonObject sensors = doc.createNestedObject("sensors");
+        JsonObject sensors = doc["sensors"].to<JsonObject>();
         sensors["left"] = sensorsPtr->getLeftDistance();
         sensors["middle"] = sensorsPtr->getMiddleDistance();
         sensors["right"] = sensorsPtr->getRightDistance();
@@ -318,13 +361,13 @@ String WebAPI::createStatusJSON() {
 
     // Motors
     if (motorsPtr != nullptr) {
-        JsonObject motors = doc.createNestedObject("motors");
+        JsonObject motors = doc["motors"].to<JsonObject>();
         motors["left"] = motorsPtr->getLeftSpeed();
         motors["right"] = motorsPtr->getRightSpeed();
         motors["isMoving"] = motorsPtr->isMoving();
 
         // Strømdata
-        JsonObject current = motors.createNestedObject("current");
+        JsonObject current = motors["current"].to<JsonObject>();
         current["left"] = motorsPtr->getLeftCurrent();
         current["right"] = motorsPtr->getRightCurrent();
         current["total"] = motorsPtr->getTotalCurrent();
@@ -333,7 +376,7 @@ String WebAPI::createStatusJSON() {
 
     // Cutting mechanism
     if (cuttingMechPtr != nullptr) {
-        JsonObject cutting = doc.createNestedObject("cutting");
+        JsonObject cutting = doc["cutting"].to<JsonObject>();
         cutting["running"] = cuttingMechPtr->isRunning();
         cutting["safetyLocked"] = cuttingMechPtr->isSafetyLocked();
     }
@@ -341,7 +384,7 @@ String WebAPI::createStatusJSON() {
     // Perimeter
     #if ENABLE_PERIMETER
     if (perimeterReceiverPtr != nullptr) {
-        JsonObject perimeter = doc.createNestedObject("perimeter");
+        JsonObject perimeter = doc["perimeter"].to<JsonObject>();
         perimeter["state"] = perimeterReceiverPtr->getStateString();
         perimeter["hasSignal"] = perimeterReceiverPtr->hasSignal();
         perimeter["isInside"] = perimeterReceiverPtr->isInside();
@@ -372,11 +415,11 @@ String WebAPI::createLogsJSON(int count) {
 }
 
 String WebAPI::createSettingsJSON() {
-    StaticJsonDocument<256> doc;
+    JsonDocument doc;
 
-    doc["obstacleThreshold"] = OBSTACLE_THRESHOLD;
-    doc["motorCruiseSpeed"] = MOTOR_CRUISE_SPEED;
-    doc["rowWidth"] = MOWING_PATTERN_WIDTH;
+    doc["obstacleThreshold"] = (int)settings.obstacleThreshold;
+    doc["motorCruiseSpeed"] = (int)settings.cruiseSpeed;
+    doc["rowWidth"] = (int)settings.rowWidth;
     doc["turnAngle"] = TURN_ANGLE;
 
     String output;
@@ -404,7 +447,6 @@ void WebAPI::handleManualForward(AsyncWebServerRequest *request) {
         return;
     }
     request->send(200, "application/json", "{\"status\":\"forward\",\"speed\":" + String(speed) + "}");
-    Logger::info("API: Manual forward - speed: " + String(speed));
 }
 
 void WebAPI::handleManualBackward(AsyncWebServerRequest *request) {
@@ -423,7 +465,6 @@ void WebAPI::handleManualBackward(AsyncWebServerRequest *request) {
         return;
     }
     request->send(200, "application/json", "{\"status\":\"backward\",\"speed\":" + String(speed) + "}");
-    Logger::info("API: Manual backward - speed: " + String(speed));
 }
 
 void WebAPI::handleManualLeft(AsyncWebServerRequest *request) {
@@ -442,7 +483,6 @@ void WebAPI::handleManualLeft(AsyncWebServerRequest *request) {
         return;
     }
     request->send(200, "application/json", "{\"status\":\"left\",\"speed\":" + String(speed) + "}");
-    Logger::info("API: Manual left - speed: " + String(speed));
 }
 
 void WebAPI::handleManualRight(AsyncWebServerRequest *request) {
@@ -461,7 +501,6 @@ void WebAPI::handleManualRight(AsyncWebServerRequest *request) {
         return;
     }
     request->send(200, "application/json", "{\"status\":\"right\",\"speed\":" + String(speed) + "}");
-    Logger::info("API: Manual right - speed: " + String(speed));
 }
 
 void WebAPI::handleManualStop(AsyncWebServerRequest *request) {
@@ -500,7 +539,6 @@ void WebAPI::handleManualSetSpeed(AsyncWebServerRequest *request) {
     request->send(200, "application/json",
                  "{\"status\":\"speed_set\",\"left\":" + String(leftSpeed) +
                  ",\"right\":" + String(rightSpeed) + "}");
-    Logger::info("API: Manual set speed - left: " + String(leftSpeed) + ", right: " + String(rightSpeed));
 }
 
 void WebAPI::handleCuttingStart(AsyncWebServerRequest *request) {
@@ -510,6 +548,10 @@ void WebAPI::handleCuttingStart(AsyncWebServerRequest *request) {
     }
 
     cuttingMechPtr->start();
+    if (!cuttingMechPtr->isRunning()) {
+        request->send(409, "application/json", "{\"error\":\"Safety lock is active\"}");
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"cutting_started\"}");
     Logger::info("API: Cutting mechanism started");
 }
@@ -531,7 +573,7 @@ void WebAPI::handleGetCurrent(AsyncWebServerRequest *request) {
         return;
     }
 
-    StaticJsonDocument<256> doc;
+    JsonDocument doc;
     doc["leftCurrent"] = motorsPtr->getLeftCurrent();
     doc["rightCurrent"] = motorsPtr->getRightCurrent();
     doc["totalCurrent"] = motorsPtr->getTotalCurrent();
@@ -556,11 +598,11 @@ void WebAPI::setPerimeterReferences(PerimeterReceiver* receiver, PerimeterClient
 }
 
 void WebAPI::handlePerimeterStatus(AsyncWebServerRequest *request) {
-    StaticJsonDocument<512> doc;
+    JsonDocument doc;
 
     // Receiver status
     if (perimeterReceiverPtr != nullptr) {
-        JsonObject receiver = doc.createNestedObject("receiver");
+        JsonObject receiver = doc["receiver"].to<JsonObject>();
         receiver["state"] = perimeterReceiverPtr->getStateString();
         receiver["hasSignal"] = perimeterReceiverPtr->hasSignal();
         receiver["isInside"] = perimeterReceiverPtr->isInside();
@@ -573,7 +615,7 @@ void WebAPI::handlePerimeterStatus(AsyncWebServerRequest *request) {
 
     // Sender status
     if (perimeterClientPtr != nullptr) {
-        JsonObject sender = doc.createNestedObject("sender");
+        JsonObject sender = doc["sender"].to<JsonObject>();
         sender["connected"] = perimeterClientPtr->isConnected();
         sender["running"] = perimeterClientPtr->isSenderRunning();
         sender["state"] = perimeterClientPtr->getSenderState();

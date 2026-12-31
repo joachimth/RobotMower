@@ -108,6 +108,12 @@ public:
 
 private:
     /**
+     * Genstart om et sekund, så svaret når at blive sendt
+     */
+    void scheduleRestart();
+    volatile unsigned long restartTime = 0;
+
+    /**
      * Forbinder til WiFi netværk
      * @return true hvis succesfuld
      */

@@ -40,8 +40,6 @@
 // PWM konfiguration
 #define PWM_FREQUENCY           25000   // PWM frekvens for motor driver (Hz)
 #define PWM_RESOLUTION          8       // PWM opløsning (bits)
-#define PWM_CHANNEL_A           0       // LEDC kanal for PWM A
-#define PWM_CHANNEL_B           1       // LEDC kanal for PWM B
 
 // Signal duty cycle (justeres via potentiometer på DC/DC converter)
 #define SIGNAL_DUTY_CYCLE       128     // 50% duty cycle (0-255)

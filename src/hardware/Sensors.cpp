@@ -1,4 +1,5 @@
 #include "Sensors.h"
+#include "../system/Settings.h"
 
 Sensors::Sensors() {
     leftDistance = 0.0;
@@ -92,15 +93,15 @@ float Sensors::getRightDistance() {
 }
 
 bool Sensors::isObstacleLeft() {
-    return isValidDistance(leftDistance) && (leftDistance < OBSTACLE_THRESHOLD);
+    return isValidDistance(leftDistance) && (leftDistance < settings.obstacleThreshold);
 }
 
 bool Sensors::isObstacleMiddle() {
-    return isValidDistance(middleDistance) && (middleDistance < OBSTACLE_THRESHOLD);
+    return isValidDistance(middleDistance) && (middleDistance < settings.obstacleThreshold);
 }
 
 bool Sensors::isObstacleRight() {
-    return isValidDistance(rightDistance) && (rightDistance < OBSTACLE_THRESHOLD);
+    return isValidDistance(rightDistance) && (rightDistance < settings.obstacleThreshold);
 }
 
 bool Sensors::isAnyObstacle() {

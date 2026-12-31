@@ -59,6 +59,7 @@
                     <button id="btnPause" class="btn btn-warning">Pause</button>
                     <button id="btnCalibrate" class="btn btn-secondary">Kalibrér</button>
                 </div>
+                <button id="btnResetError" class="btn btn-warning hidden">Nulstil fejl</button>
             </section>
 
             <!-- Manual Control Panel -->
@@ -76,8 +77,8 @@
                     </div>
                     <div class="manual-speed-control">
                         <label for="manualSpeed">Hastighed:</label>
-                        <input type="range" id="manualSpeed" min="100" max="255" value="200">
-                        <span id="manualSpeedValue">200</span>
+                        <input type="range" id="manualSpeed" min="100" max="170" value="133">
+                        <span id="manualSpeedValue">133</span>
                     </div>
                     <div class="cutting-control">
                         <button id="btnCuttingStart" class="btn btn-success">Start Klippemotor</button>
@@ -174,18 +175,18 @@
                 <div class="settings-grid">
                     <div class="setting-item">
                         <label for="obstacleThreshold">Forhindring Tærskel:</label>
-                        <input type="number" id="obstacleThreshold" min="10" max="100" value="30">
+                        <input type="number" id="obstacleThreshold" min="20" max="100" value="30">
                         <span>cm</span>
                     </div>
                     <div class="setting-item">
                         <label for="rowWidth">Række Bredde:</label>
-                        <input type="number" id="rowWidth" min="20" max="50" value="30">
+                        <input type="number" id="rowWidth" min="10" max="100" value="30">
                         <span>cm</span>
                     </div>
                     <div class="setting-item">
                         <label for="motorSpeed">Motor Hastighed:</label>
-                        <input type="range" id="motorSpeed" min="100" max="255" value="200">
-                        <span id="motorSpeedValue">200</span>
+                        <input type="range" id="motorSpeed" min="100" max="170" value="133">
+                        <span id="motorSpeedValue">133</span>
                     </div>
                 </div>
                 <button id="btnSaveSettings" class="btn btn-primary">Gem Indstillinger</button>
@@ -194,7 +195,7 @@
 
         <!-- Footer -->
         <footer>
-            <p>Robot Mower v1.0 | ESP32-S3 | <span id="freeHeap">-</span> KB free</p>
+            <p>Robot Mower v1.0 | ESP32-WROOM-32U | <span id="freeHeap">-</span> KB free</p>
         </footer>
     </div>
 

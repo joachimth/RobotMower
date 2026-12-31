@@ -600,6 +600,8 @@ bool IMU::calibrateMag(uint16_t durationSec) {
     uint8_t lastProgress = 0;
 
     while (millis() < endTime) {
+        feedLoopWDT();
+
         // Læs magnetometer
         if (readMagnetometer()) {
             // Opdater min/max

@@ -149,7 +149,8 @@
 #define WEBSOCKET_UPDATE_INTERVAL   200    // WebSocket broadcast interval (ms)
 #define STATUS_UPDATE_INTERVAL      1000   // Status opdaterings interval (ms)
 #define BATTERY_CHECK_INTERVAL      5000   // Batteri check interval (ms)
-#define WATCHDOG_TIMEOUT            10     // Watchdog timeout (sekunder)
+#define WATCHDOG_TIMEOUT            10     // Genstart hvis loop() hænger så længe (sekunder)
+#define MANUAL_COMMAND_TIMEOUT      1000   // Stop hvis manuel kommando ikke gentages (ms)
 
 // ============================================================================
 // BATTERI KONSTANTER
@@ -188,9 +189,10 @@
 // OTA UPDATE KONSTANTER
 // ============================================================================
 
-#define OTA_HOSTNAME                "robot-mower"  // OTA hostname
-#define OTA_PASSWORD                "robot2024"    // OTA password (ÆNDR DETTE!)
-#define OTA_PORT                    3232           // OTA port (default: 3232)
+#define OTA_USERNAME                "admin"        // Brugernavn på /update siden
+#ifndef OTA_PASSWORD
+#define OTA_PASSWORD                "robot2024"    // OTA password (ÆNDR DETTE! Skal matche --auth i platformio.ini)
+#endif
 #define OTA_HASH_CHECK              true           // Verificer MD5 hash
 
 // ============================================================================

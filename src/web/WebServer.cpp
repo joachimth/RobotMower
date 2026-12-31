@@ -1,5 +1,13 @@
 #include "WebServer.h"
 #include <LittleFS.h>
+#include <ArduinoJson.h>
+
+// Stopper motorer og klipper (main.cpp)
+extern void prepareForUpdate();
+
+#if ENABLE_OTA
+static bool webUpdateSucceeded = false;
+#endif
 
 MowerWebServer::MowerWebServer() {
     server = nullptr;
@@ -82,6 +90,11 @@ void MowerWebServer::update() {
         return;
     }
 
+    if (restartTime != 0 && (long)(millis() - restartTime) >= 0) {
+        prepareForUpdate();
+        ESP.restart();
+    }
+
     // Håndter OTA opdateringer
     #if ENABLE_OTA
     handleOTA();
@@ -99,6 +112,11 @@ void MowerWebServer::update() {
             connectWiFi();
         }
     }
+}
+
+void MowerWebServer::scheduleRestart() {
+    unsigned long time = millis() + 1000;
+    restartTime = (time == 0) ? 1 : time; // 0 betyder ingen genstart
 }
 
 void MowerWebServer::setupRoutes() {
@@ -130,7 +148,10 @@ void MowerWebServer::setupRoutes() {
     // OTA update endpoint (Web Upload)
     #if ENABLE_OTA
     server->on("/update", HTTP_GET, [](AsyncWebServerRequest *request) {
-        String html = "<!DOCTYPE html><html><head><title>OTA Update</title>";
+        if (!request->authenticate(OTA_USERNAME, OTA_PASSWORD)) {
+            return request->requestAuthentication();
+        }
+        String html = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>OTA Update</title>";
         html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
         html += "<style>body{font-family:Arial;margin:40px;background:#f0f0f0;}";
         html += ".container{max-width:600px;margin:auto;background:white;padding:30px;border-radius:10px;box-shadow:0 2px 10px rgba(0,0,0,0.1);}";
@@ -139,7 +160,7 @@ void MowerWebServer::setupRoutes() {
         html += "input[type=submit]:hover{background:#45a049;}</style>";
         html += "</head><body><div class='container'>";
         html += "<h1>🔄 Firmware Update</h1>";
-        html += "<p>Upload ny firmware (.bin fil)</p>";
+        html += "<p>Upload ny firmware (.bin), eller web interface (filnavn med &quot;littlefs&quot;)</p>";
         html += "<form method='POST' action='/update' enctype='multipart/form-data'>";
         html += "<input type='file' name='update' accept='.bin' required><br>";
         html += "<input type='submit' value='Upload Firmware'>";
@@ -147,8 +168,12 @@ void MowerWebServer::setupRoutes() {
         request->send(200, "text/html", html);
     });
 
-    server->on("/update", HTTP_POST, [](AsyncWebServerRequest *request) {
-        bool shouldReboot = !Update.hasError();
+    server->on("/update", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        if (!request->authenticate(OTA_USERNAME, OTA_PASSWORD)) {
+            return request->requestAuthentication();
+        }
+        bool shouldReboot = webUpdateSucceeded;
+        webUpdateSucceeded = false;
         AsyncWebServerResponse *response = request->beginResponse(200, "text/html",
             shouldReboot ?
             "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Update Success</title></head><body><h1>✅ Update Success!</h1><p>Robotten genstarter...</p></body></html>" :
@@ -158,13 +183,21 @@ void MowerWebServer::setupRoutes() {
 
         if (shouldReboot) {
             Logger::info("OTA Update successful - rebooting...");
-            delay(1000);
-            ESP.restart();
+            scheduleRestart();
         }
     }, [](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
+        if (!request->authenticate(OTA_USERNAME, OTA_PASSWORD)) {
+            return;
+        }
         if (!index) {
             Logger::info("OTA Update Start: " + filename);
-            if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+            webUpdateSucceeded = false;
+            prepareForUpdate();
+            bool isWebFiles = filename.indexOf("littlefs") >= 0;
+            if (isWebFiles) {
+                LittleFS.end();
+            }
+            if (!Update.begin(UPDATE_SIZE_UNKNOWN, isWebFiles ? U_SPIFFS : U_FLASH)) {
                 Update.printError(Serial);
             }
         }
@@ -175,6 +208,7 @@ void MowerWebServer::setupRoutes() {
         }
         if (final) {
             if (Update.end(true)) {
+                webUpdateSucceeded = true;
                 Logger::info("OTA Update Success: " + String(index + len) + " bytes");
             } else {
                 Update.printError(Serial);
@@ -208,17 +242,29 @@ void MowerWebServer::setupRoutes() {
 
     // WiFi scan endpoint
     server->on("/wifi/scan", HTTP_GET, [](AsyncWebServerRequest *request) {
-        int n = WiFi.scanNetworks();
-        String json = "[";
-        for (int i = 0; i < n; i++) {
-            if (i > 0) json += ",";
-            json += "{";
-            json += "\"ssid\":\"" + WiFi.SSID(i) + "\",";
-            json += "\"rssi\":" + String(WiFi.RSSI(i)) + ",";
-            json += "\"encryption\":\"" + String((WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? "Open" : "Secured") + "\"";
-            json += "}";
+        // Scanningen tager sekunder og må ikke blokere web task'en (watchdog).
+        // 202 = i gang, spørg igen.
+        int n = WiFi.scanComplete();
+        if (n < 0) {
+            if (n == WIFI_SCAN_FAILED) {
+                WiFi.scanNetworks(true);
+            }
+            request->send(202, "application/json", "[]");
+            return;
         }
-        json += "]";
+
+        JsonDocument doc;
+        JsonArray networks = doc.to<JsonArray>();
+        for (int i = 0; i < n; i++) {
+            JsonObject network = networks.add<JsonObject>();
+            network["ssid"] = WiFi.SSID(i);
+            network["rssi"] = WiFi.RSSI(i);
+            network["encryption"] = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN) ? "Open" : "Secured";
+        }
+        WiFi.scanDelete();
+
+        String json;
+        serializeJson(doc, json);
         request->send(200, "application/json", json);
     });
 
@@ -244,9 +290,8 @@ void MowerWebServer::setupRoutes() {
             request->send(200, "application/json", "{\"status\":\"saved\"}");
 
             // Stop captive portal og reconnect
-            Logger::info("Credentials saved, reconnecting...");
-            delay(1000);
-            ESP.restart();
+            Logger::info("Credentials saved, restarting...");
+            scheduleRestart();
         } else {
             request->send(400, "application/json", "{\"error\":\"Missing SSID\"}");
         }
@@ -257,8 +302,7 @@ void MowerWebServer::setupRoutes() {
         if (wifiManager != nullptr) {
             wifiManager->clearCredentials();
             request->send(200, "application/json", "{\"status\":\"cleared\"}");
-            delay(1000);
-            ESP.restart();
+            scheduleRestart();
         } else {
             request->send(500, "application/json", "{\"error\":\"WiFiManager not available\"}");
         }
@@ -430,11 +474,11 @@ void MowerWebServer::handleNotFound(AsyncWebServerRequest *request) {
 
 void MowerWebServer::setupOTA() {
     // Opsæt ArduinoOTA
-    ArduinoOTA.setHostname(OTA_HOSTNAME);
+    ArduinoOTA.setHostname(MDNS_HOSTNAME);
     ArduinoOTA.setPassword(OTA_PASSWORD);
-    ArduinoOTA.setPort(OTA_PORT);
 
     ArduinoOTA.onStart([]() {
+        prepareForUpdate();
         String type;
         if (ArduinoOTA.getCommand() == U_FLASH) {
             type = "sketch";
@@ -449,6 +493,7 @@ void MowerWebServer::setupOTA() {
     });
 
     ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
+        feedLoopWDT();
         static unsigned int lastPercent = 0;
         unsigned int percent = (progress / (total / 100));
         if (percent != lastPercent && percent % 10 == 0) {
@@ -470,8 +515,7 @@ void MowerWebServer::setupOTA() {
     ArduinoOTA.begin();
 
     Logger::info("ArduinoOTA initialized");
-    Logger::info("OTA Hostname: " + String(OTA_HOSTNAME));
-    Logger::info("OTA Port: " + String(OTA_PORT));
+    Logger::info("OTA Hostname: " + String(MDNS_HOSTNAME));
 }
 
 void MowerWebServer::handleOTA() {

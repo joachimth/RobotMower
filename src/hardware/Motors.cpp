@@ -144,6 +144,20 @@ void Motors::emergencyStop() {
     Serial.println("[Motors] !!! EMERGENCY STOP ACTIVATED !!!");
 }
 
+void Motors::clearEmergencyStop() {
+    if (!emergencyStopped) {
+        return;
+    }
+
+    emergencyStopped = false;
+    stop();
+
+    digitalWrite(MOTOR_LEFT_R_EN, HIGH);
+    digitalWrite(MOTOR_LEFT_L_EN, HIGH);
+    digitalWrite(MOTOR_RIGHT_R_EN, HIGH);
+    digitalWrite(MOTOR_RIGHT_L_EN, HIGH);
+}
+
 bool Motors::isMoving() {
     return (currentLeftSpeed != 0 || currentRightSpeed != 0);
 }

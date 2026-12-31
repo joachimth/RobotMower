@@ -48,8 +48,21 @@ public:
     /**
      * Sætter ny robot tilstand
      * @param newState Ny tilstand
+     * @return false i fejltilstand, som kun recoverFromError() kan forlade
      */
-    void setState(RobotState newState);
+    bool setState(RobotState newState);
+
+    /**
+     * Skifter kun tilstand hvis robotten stadig er i den forventede.
+     * Bruges af loop(), så et samtidigt Stop fra web ikke bliver overskrevet.
+     * @return true hvis tilstanden blev skiftet
+     */
+    bool transition(RobotState expected, RobotState newState);
+
+    /**
+     * Var klipningen sat på pause? Nulstiller flaget.
+     */
+    bool takeResume();
 
     /**
      * Hent nuværende tilstand
@@ -77,9 +90,10 @@ public:
     String getStateName(RobotState state);
 
     /**
-     * Starter klipning
+     * Starter klipning, eller genoptager efter pause
+     * @return false i fejltilstand
      */
-    void startMowing();
+    bool startMowing();
 
     /**
      * Pauser klipning
@@ -142,6 +156,8 @@ public:
     uint32_t getChangeCount() const { return changeCount; }
 
 private:
+    bool changeState(RobotState newState, bool checkExpected, RobotState expected, bool leaveError = false);
+
     /**
      * Kaldes når state ændres
      * @param oldState Gammel tilstand
@@ -161,8 +177,8 @@ private:
     void checkStateTimeout();
 
     // Tilstande
-    RobotState currentState;
-    RobotState previousState;
+    volatile RobotState currentState;
+    volatile RobotState previousState;
 
     // Timing
     unsigned long stateStartTime;
@@ -170,6 +186,12 @@ private:
 
     // Fejl info
     String lastError;
+
+    // Pause
+    volatile bool paused;
+
+    // Tilstanden skiftes både fra loop() og web task
+    portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 
     // Initialization flag
     bool initialized;

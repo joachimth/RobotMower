@@ -80,12 +80,15 @@ public:
     unsigned long getCycleCount() const { return _cycleCount; }
 
 private:
-    bool _running;
+    volatile bool _running;
     bool _initialized;
     SenderState _state;
 
     // Signal timing
-    unsigned long _lastBitTime;
+    uint8_t _ticksLeft;
+    SemaphoreHandle_t _mutex = nullptr;
+    TaskHandle_t _task = nullptr;
+    hw_timer_t* _timer = nullptr;
     uint8_t _currentBitIndex;
     bool _currentPolarity;
 
@@ -97,11 +100,11 @@ private:
 
     // Statistik
     unsigned long _startTime;
-    unsigned long _cycleCount;
+    volatile unsigned long _cycleCount;
 
     // Private metoder
-    void outputHighFrequency();
-    void outputLowFrequency();
+    static void onTimer(void* arg);
+    static void signalTask(void* arg);
     void outputOff();
     void updateCurrentReading();
     void checkOvercurrent();

@@ -10,20 +10,10 @@ Hvis du får fejlen "Sketch too big" i Arduino IDE, skal du ændre partition sch
 
 1. **Åbn Arduino IDE**
 2. **Vælg dit board**: Tools → Board → ESP32 Arduino → ESP32 Dev Module
-3. **Ændr Partition Scheme**:
-   - Tools → Partition Scheme → **"Huge APP (3MB No OTA/1MB SPIFFS)"**
-
-   Eller alternativt:
-   - Tools → Partition Scheme → **"No OTA (2MB APP/2MB SPIFFS)"**
-
+3. **Ændr Partition Scheme**: Tools → Partition Scheme → **"Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)"**
 4. **Upload igen**
 
-### Forklaring af Partition Schemes:
-
-- **Default (1.3MB)**: Standard, men for lidt til dette projekt
-- **No OTA (2MB APP/2MB SPIFFS)**: ✅ Anbefalet - god balance
-- **Huge APP (3MB)**: ✅ Maksimal plads til app, minimal til filer
-- **Minimal SPIFFS (1.9MB APP)**: ✅ Også OK hvis du ikke bruger mange web filer
+Det er samme opdeling som PlatformIO bruger. Skemaer med "No OTA" virker kun med USB, da trådløs opdatering kræver to app partitioner.
 
 ## Alternative Optimeringer
 
@@ -48,8 +38,6 @@ For at optimere yderligere i Arduino IDE:
 Efter ændring af partition scheme skulle du se:
 
 ```
-Sketch uses ~1200000 bytes (60-90%) of program storage space.
-Maximum is 2097152 bytes (for No OTA scheme)
+Sketch uses ~1280000 bytes (65%) of program storage space.
+Maximum is 1966080 bytes.
 ```
-
-Dette er acceptabelt! ✅

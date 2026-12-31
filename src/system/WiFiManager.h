@@ -139,6 +139,7 @@ private:
     // Constants
     static const int MAX_FAILED_ATTEMPTS = 10;
     static const int RECONNECT_INTERVAL = 30000; // 30 sekunder
+    static const int AP_RETRY_INTERVAL = 60000;  // 1 minut
 };
 
 #endif // WIFIMANAGER_H

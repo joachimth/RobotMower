@@ -8,7 +8,7 @@ Robot Plæneklipper REST API og WebSocket interface.
 http://robot-mower.local
 ```
 
-Eller brug IP adresse (se Serial Monitor eller OLED display)
+Eller brug IP adresse (se Serial Monitor)
 
 ---
 
@@ -22,6 +22,7 @@ Returnerer nuværende robot status.
 ```json
 {
   "state": "MOWING",
+  "error": "",
   "timeInState": 45230,
   "battery": {
     "voltage": 12.1,
@@ -109,6 +110,21 @@ Pauser klipning (kan genoptages).
 
 ---
 
+### POST /api/reset-error
+
+Nulstiller fejltilstand og går til IDLE. Find og ret årsagen først.
+
+I fejltilstand svarer start, kalibrering og manuel kørsel med `409`.
+
+**Response:**
+```json
+{
+  "status": "reset"
+}
+```
+
+---
+
 ### POST /api/calibrate
 
 Starter IMU kalibrering.
@@ -168,7 +184,7 @@ Henter nuværende indstillinger.
 ```json
 {
   "obstacleThreshold": 30,
-  "motorCruiseSpeed": 200,
+  "motorCruiseSpeed": 133,
   "rowWidth": 30,
   "turnAngle": 90
 }
@@ -184,17 +200,20 @@ Opdaterer indstillinger.
 ```json
 {
   "obstacleThreshold": 35,
-  "motorCruiseSpeed": 180,
+  "motorCruiseSpeed": 120,
   "rowWidth": 25
 }
 ```
 
-**Response:**
-```json
-{
-  "status": "updated"
-}
-```
+Felter der udelades, beholder deres værdi. Indstillingerne gemmes i flash.
+
+**Response:** De gemte værdier, i samme format som `GET /api/settings`. Værdier uden for det tilladte område begrænses.
+
+---
+
+### Manuel kørsel
+
+Robotten stopper selv, hvis der ikke kommer en ny kommando inden for 1 sekund. Gentag derfor kommandoen, f.eks. hvert 300. ms, så længe robotten skal køre.
 
 ---
 
@@ -203,7 +222,7 @@ Opdaterer indstillinger.
 Kører motorer fremad med specificeret hastighed.
 
 **Parameters:**
-- `speed` (optional) - PWM hastighed 100-255 (default: 200)
+- `speed` (optional) - PWM hastighed 67-170 (default: 133)
 
 **Example:**
 ```
@@ -226,7 +245,7 @@ FormData: speed=200
 Kører motorer baglæns med specificeret hastighed.
 
 **Parameters:**
-- `speed` (optional) - PWM hastighed 100-255 (default: 200)
+- `speed` (optional) - PWM hastighed 67-170 (default: 133)
 
 **Response:**
 ```json
@@ -243,7 +262,7 @@ Kører motorer baglæns med specificeret hastighed.
 Drejer venstre med specificeret hastighed.
 
 **Parameters:**
-- `speed` (optional) - PWM hastighed 100-255 (default: turn speed)
+- `speed` (optional) - PWM hastighed 67-170 (default: 120)
 
 **Response:**
 ```json
@@ -260,7 +279,7 @@ Drejer venstre med specificeret hastighed.
 Drejer højre med specificeret hastighed.
 
 **Parameters:**
-- `speed` (optional) - PWM hastighed 100-255 (default: turn speed)
+- `speed` (optional) - PWM hastighed 67-170 (default: 120)
 
 **Response:**
 ```json
@@ -290,8 +309,8 @@ Stopper begge motorer øjeblikkeligt.
 Sætter individuel hastighed for venstre og højre motor.
 
 **Parameters:**
-- `left` (required) - Venstre motor hastighed -255 til 255
-- `right` (required) - Højre motor hastighed -255 til 255
+- `left` (required) - Venstre motor hastighed -170 til 170
+- `right` (required) - Højre motor hastighed -170 til 170
 
 **Example:**
 ```
@@ -320,6 +339,8 @@ Starter klippermotor.
   "status": "cutting_started"
 }
 ```
+
+Svarer `409`, hvis sikkerhedslåsen er aktiv.
 
 ---
 
@@ -366,7 +387,7 @@ Henter real-time strømdata fra BTS7960 motor drivers.
 
 ### GET /wifi/scan
 
-Scanner tilgængelige WiFi netværk.
+Scanner tilgængelige WiFi netværk. Svarer `202` mens scanningen kører. Spørg da igen efter et sekund.
 
 **Response:**
 ```json
@@ -488,12 +509,14 @@ HTML formular til upload af .bin firmware fil.
 
 ### POST /update
 
-Uploader ny firmware til robotten (OTA update).
+Uploader ny firmware til robotten (OTA update). Kræver login: brugernavn `admin` og dit OTA password.
+
+Indeholder filnavnet `littlefs`, opdateres web interfacet i stedet for firmwaren.
 
 **Content-Type:** `multipart/form-data`
 
 **Form Field:**
-- `update` - .bin firmware fil
+- `update` - .bin fil med firmware eller web interface
 
 **Response:**
 ```html
@@ -507,7 +530,7 @@ Eller ved fejl:
 **Note:**
 - Robotten genstarter automatisk efter succesfuld upload
 - Brug Arduino IDE: Sketch → Export Compiled Binary for at generere .bin fil
-- OTA password: Se `OTA_PASSWORD` i Config.h (standard: "robot2024")
+- OTA password: Se `OTA_PASSWORD` i Config.h, eller definér den i Credentials.h
 
 ---
 
@@ -596,7 +619,9 @@ Send kommandoer til robot:
 
 - `200 OK` - Request succesfuld
 - `400 Bad Request` - Ugyldig request
+- `401 Unauthorized` - Login mangler (kun `/update`)
 - `404 Not Found` - Endpoint ikke fundet
+- `409 Conflict` - Robotten er i fejltilstand, eller sikkerhedslåsen er aktiv
 - `500 Internal Server Error` - Server fejl
 
 ### Error Response Format
@@ -631,9 +656,7 @@ server->on(...).setFilter(ON_STA_FILTER)
 
 ## Authentication
 
-Ingen authentication implementeret per default.
-
-For at tilføje basic auth, se ESPAsyncWebServer dokumentation.
+Kun `/update` kræver login. Alle på samme netværk kan styre robotten, så brug den kun på et netværk du stoler på.
 
 ---
 

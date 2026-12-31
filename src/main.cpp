@@ -37,6 +37,7 @@
 
 // System
 #include "system/Logger.h"
+#include "system/Settings.h"
 #include "system/StateManager.h"
 #include "system/WiFiManager.h"
 #include "system/UpdateManager.h"
@@ -67,6 +68,8 @@
 // Utils
 #include "utils/Timer.h"
 #include "utils/Math.h"
+
+#include <esp_task_wdt.h>
 
 // ============================================================================
 // GLOBAL OBJECTS
@@ -136,8 +139,12 @@ struct ManualCommand {
     int right;
     bool holdHeading;   // Kør lige med kursstyring (left bruges som hastighed)
     uint32_t sequence;  // Tæller op for hver ny kommando
+    unsigned long time; // millis() da kommandoen kom
 };
-ManualCommand manualCommand = {0, 0, false, 0};
+ManualCommand manualCommand = {0, 0, false, 0, 0};
+
+// Sættes af web task, udføres af loop()
+volatile bool errorResetRequested = false;
 portMUX_TYPE manualCommandMux = portMUX_INITIALIZER_UNLOCKED;
 
 // ============================================================================
@@ -191,6 +198,8 @@ void setup() {
     Logger::begin();
     Logger::info("System starting...");
 
+    settings.load();
+
     // Initialize State Manager
     if (!stateManager.begin()) {
         Logger::error("Failed to initialize State Manager");
@@ -211,6 +220,14 @@ void setup() {
     // display.showSplash();
     // delay(2000);
     // #endif
+
+    // Genstart (og dermed stop motorerne) hvis loop() hænger
+    esp_task_wdt_config_t watchdogConfig = {};
+    watchdogConfig.timeout_ms = WATCHDOG_TIMEOUT * 1000;
+    watchdogConfig.idle_core_mask = 1 << 0;
+    watchdogConfig.trigger_panic = true;
+    esp_task_wdt_reconfigure(&watchdogConfig);
+    enableLoopWDT();
 
     Logger::info("System initialization complete!");
     Logger::info("Ready to mow!");
@@ -274,6 +291,15 @@ void loop() {
     #if ENABLE_WIFI_MANAGER
     wifiManager.update();
     #endif
+
+    // Nulstil fejl fra web
+    if (errorResetRequested) {
+        errorResetRequested = false;
+        if (stateManager.hasError()) {
+            motors.clearEmergencyStop();
+            stateManager.recoverFromError();
+        }
+    }
 
     // Update state manager
     stateManager.update();
@@ -468,15 +494,16 @@ void runStateMachine() {
 
     uint32_t changeCount = stateManager.getChangeCount();
     RobotState currentState = stateManager.getState();
-    stateJustEntered = (changeCount != handledChangeCount);
-    handledChangeCount = changeCount;
 
     // Uden retning kan robotten hverken køre lige eller dreje korrekt
     if (stateManager.isActive() && !imu.isHealthy()) {
         Logger::error("No data from IMU - stopping. Check the I2C connection");
-        stateManager.setState(STATE_IDLE);
-        currentState = STATE_IDLE;
+        stateManager.transition(currentState, STATE_IDLE);
+        return; // Håndteres i næste gennemløb
     }
+
+    stateJustEntered = (changeCount != handledChangeCount);
+    handledChangeCount = changeCount;
 
     switch (currentState) {
         case STATE_IDLE:
@@ -534,6 +561,7 @@ bool waitInState(unsigned long durationMs) {
     unsigned long startTime = millis();
 
     while (millis() - startTime < durationMs) {
+        feedLoopWDT();
         if (imuUpdateTimer.isExpired()) {
             updateIMU();
             imuUpdateTimer.reset();
@@ -578,7 +606,16 @@ void handleManualState() {
         heldDirection = 0;
     }
 
-    if (command.holdHeading) {
+    // Mistes forbindelsen mens der køres, kommer der ikke flere kommandoer
+    bool expired = (command.left != 0 || command.right != 0) &&
+                   millis() - command.time > MANUAL_COMMAND_TIMEOUT;
+    if (expired) {
+        if (motors.isMoving()) {
+            Logger::warning("No manual command received - stopping");
+        }
+        movement.stop();
+        heldDirection = 0;
+    } else if (command.holdHeading) {
         // Lås kursen når kørslen starter, og hold den mens der køres
         int direction = (command.left >= 0) ? 1 : -1;
         if (direction != heldDirection) {
@@ -587,7 +624,6 @@ void handleManualState() {
         }
         movement.driveStraight(command.left);
     } else if (command.sequence != handledSequence) {
-        movement.stop();
         motors.setSpeed(command.left, command.right);
         heldDirection = 0;
     }
@@ -598,19 +634,26 @@ void handleManualState() {
 // Gemmer en manuel kommando til loop(). Afvises i fejltilstand.
 static bool queueManualCommand(int left, int right, bool holdHeading) {
     if (stateManager.hasError()) {
-        Logger::warning("Manual control rejected - robot in ERROR state, restart required");
+        Logger::warning("Manual control rejected - robot in ERROR state");
         return false;
     }
 
     portENTER_CRITICAL(&manualCommandMux);
+    // Web interfacet gentager kommandoen mens knappen holdes, så log kun ændringer
+    bool changed = manualCommand.left != left || manualCommand.right != right ||
+                   manualCommand.holdHeading != holdHeading;
     manualCommand.left = left;
     manualCommand.right = right;
     manualCommand.holdHeading = holdHeading;
     manualCommand.sequence++;
+    manualCommand.time = millis();
     portEXIT_CRITICAL(&manualCommandMux);
 
-    stateManager.setState(STATE_MANUAL);
-    return true;
+    if (changed) {
+        Logger::info("Manual drive - left: " + String(left) + ", right: " + String(right));
+    }
+
+    return stateManager.setState(STATE_MANUAL);
 }
 
 // Kør lige med kursstyring, negativ hastighed = baglæns (kaldes fra web)
@@ -649,13 +692,13 @@ void handleCalibratingState() {
             } else {
                 Logger::error("Gyro calibration failed - robot must stand still");
             }
-            stateManager.setState(STATE_IDLE);
+            stateManager.transition(STATE_CALIBRATING, STATE_IDLE);
             calibrationStarted = false;
         }
         else if (currentCalType == CAL_MAGNETOMETER) {
             if (!imu.hasMagnetometer()) {
                 Logger::error("Magnetometer not available!");
-                stateManager.setState(STATE_IDLE);
+                stateManager.transition(STATE_CALIBRATING, STATE_IDLE);
                 calibrationStarted = false;
                 return;
             }
@@ -667,22 +710,40 @@ void handleCalibratingState() {
             } else {
                 Logger::error("Magnetometer calibration failed!");
             }
-            stateManager.setState(STATE_IDLE);
+            stateManager.transition(STATE_CALIBRATING, STATE_IDLE);
             calibrationStarted = false;
         }
     }
 }
 
 // Funktion til at starte magnetometer kalibrering (kan kaldes fra WebAPI)
-void requestMagCalibration() {
+bool requestMagCalibration() {
+    if (stateManager.hasError()) {
+        return false;
+    }
     pendingCalibration = CAL_MAGNETOMETER;
-    stateManager.setState(STATE_CALIBRATING);
+    return stateManager.setState(STATE_CALIBRATING);
 }
 
 // Funktion til at starte gyro kalibrering (kan kaldes fra WebAPI)
-void requestGyroCalibration() {
+bool requestGyroCalibration() {
+    if (stateManager.hasError()) {
+        return false;
+    }
     pendingCalibration = CAL_GYRO;
-    stateManager.setState(STATE_CALIBRATING);
+    return stateManager.setState(STATE_CALIBRATING);
+}
+
+// Nulstil fejltilstand (kaldes fra web)
+void requestErrorReset() {
+    errorResetRequested = true;
+}
+
+// Stop alt før firmware opdatering eller genstart
+void prepareForUpdate() {
+    stateManager.setState(STATE_IDLE);
+    motors.stop();
+    cuttingMech.stop();
 }
 
 void handleMowingState() {
@@ -691,8 +752,16 @@ void handleMowingState() {
     if (stateJustEntered && (lastHandledState == STATE_IDLE ||
                              lastHandledState == STATE_MANUAL ||
                              lastHandledState == STATE_CALIBRATING)) {
-        pathPlanner.startNewPattern(imu.getHeading());
         movement.stop();
+        if (stateManager.takeResume() && pathPlanner.isActive()) {
+            Logger::info("Resuming mowing pattern");
+            if (pathPlanner.isTurning()) {
+                stateManager.transition(STATE_MOWING, STATE_TURNING);
+                return;
+            }
+        } else {
+            pathPlanner.startNewPattern(imu.getHeading());
+        }
     }
 
     // Opdater path planner
@@ -714,21 +783,22 @@ void handleMowingState() {
 
     if (obstacleAvoid.hasObstacle()) {
         // Forhindring detekteret - skift til AVOIDING state
-        stateManager.setState(STATE_AVOIDING);
+        stateManager.transition(STATE_MOWING, STATE_AVOIDING);
         return;
     }
 
     // Tjek om vi skal dreje
     if (pathPlanner.shouldTurn()) {
-        stateManager.setState(STATE_TURNING);
-        pathPlanner.startTurn();
+        if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
+            pathPlanner.startTurn();
+        }
         return;
     }
 
     // Kør lige fremad
     float targetHeading = pathPlanner.getTargetHeading();
     movement.setTargetHeading(targetHeading);
-    movement.driveStraight(MOTOR_CRUISE_SPEED);
+    movement.driveStraight(settings.cruiseSpeed);
 
     // Start klippermotor hvis ikke allerede kører
     if (!cuttingMech.isRunning() && !cuttingMech.isSafetyLocked()) {
@@ -779,7 +849,7 @@ void handleTurningState() {
 
             if (pathPlanner.isPatternComplete()) {
                 Logger::info("Mowing pattern complete!");
-                stateManager.setState(STATE_IDLE);
+                stateManager.transition(STATE_TURNING, STATE_IDLE);
             } else {
                 phase = TURN_IN;
             }
@@ -788,7 +858,7 @@ void handleTurningState() {
 
         case TURN_IN:
             if (movement.turnToHeading(pathPlanner.getTargetHeading())) {
-                stateManager.setState(STATE_MOWING);
+                stateManager.transition(STATE_TURNING, STATE_MOWING);
             }
             break;
     }
@@ -833,8 +903,8 @@ void handleAvoidingState() {
     sensors.updateAll();
     obstacleAvoid.update(&sensors);
 
-    if (!obstacleAvoid.hasObstacle() && stateManager.getState() == STATE_AVOIDING) {
-        stateManager.setState(STATE_MOWING);
+    if (!obstacleAvoid.hasObstacle()) {
+        stateManager.transition(STATE_AVOIDING, STATE_MOWING);
     }
 }
 
@@ -856,7 +926,7 @@ void handleErrorState() {
     // Log fejl til Serial
     Logger::error("ERROR STATE: " + stateManager.getErrorMessage());
 
-    // Kræver manuel genstart
+    // Forlades med "Nulstil fejl" i web interfacet eller genstart
 }
 
 // ============================================================================
@@ -882,8 +952,8 @@ void updateIMU() {
     #if ENABLE_IMU
     imu.update();
 
-    // Tjek for væltet robot
-    if (imu.isTilted() && stateManager.isActive()) {
+    // Tjek for væltet robot, også hvis klipperen kører i manuel tilstand
+    if (imu.isTilted() && (stateManager.isActive() || cuttingMech.isRunning())) {
         Logger::error("Robot tilted - emergency stop!");
         stateManager.handleError("Robot tilted");
     }
@@ -908,6 +978,7 @@ void updateBattery() {
     battery.update();
 
     // Tjek batteri niveau
+    RobotState state = stateManager.getState();
     if (battery.isCritical()) {
         Logger::error("Critical battery level!");
         stateManager.handleError("Critical battery");
@@ -915,13 +986,15 @@ void updateBattery() {
         #if ENABLE_PERIMETER
         if (perimeterReceiver.hasSignal()) {
             Logger::warning("Low battery - returning to base");
-            stateManager.setState(STATE_RETURNING);
+            if (state != STATE_SEARCHING_SIGNAL) {
+                stateManager.transition(state, STATE_RETURNING);
+            }
             return;
         }
         #endif
         // Uden perimeter signal er der intet at følge hjem
         Logger::warning("Low battery - stopping");
-        stateManager.setState(STATE_IDLE);
+        stateManager.transition(state, STATE_IDLE);
     }
 }
 
@@ -1039,8 +1112,9 @@ void handlePerimeterBoundary() {
         Logger::info("Pattern-aware turn: " + String(turnDir == RIGHT ? "RIGHT" : "LEFT"));
 
         // Start drejning via state machine
-        stateManager.setState(STATE_TURNING);
-        pathPlanner.startTurn();
+        if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
+            pathPlanner.startTurn();
+        }
 
         // Clear perimeter trigger efter vi har håndteret det
         pathPlanner.clearPerimeterTrigger();
@@ -1078,9 +1152,6 @@ void handlePerimeterBoundary() {
             return; // Afbrudt
         }
     }
-
-    // Fortsæt klipning
-    stateManager.setState(STATE_MOWING);
 }
 
 // ============================================================================
@@ -1169,11 +1240,11 @@ void handleSearchingSignalState() {
         // Gå tilbage til forrige state eller idle
         RobotState prevState = stateManager.getPreviousState();
         if (prevState == STATE_RETURNING) {
-            stateManager.setState(STATE_RETURNING);
+            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_RETURNING);
         } else if (prevState == STATE_MOWING) {
-            stateManager.setState(STATE_MOWING);
+            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_MOWING);
         } else {
-            stateManager.setState(STATE_IDLE);
+            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_IDLE);
         }
         return;
     }

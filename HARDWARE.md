@@ -255,7 +255,7 @@ Med 5000mAh 5S LiPo batteri:
 
 | Komponent | Strøm (@ 5V) |
 |-----------|--------------|
-| ESP32-S3 | ~200mA (peak 500mA) |
+| ESP32-WROOM-32U | ~200mA (peak 500mA) |
 | BTS7960 Logic (2x) | ~20mA |
 | Sensorer (3x) | ~15mA x 3 = 45mA |
 | IMU | ~5mA |
