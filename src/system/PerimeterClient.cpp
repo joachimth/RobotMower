@@ -1,4 +1,5 @@
 #include "PerimeterClient.h"
+#include <WiFi.h>
 
 // ============================================================================
 // CONSTRUCTOR
@@ -29,15 +30,9 @@ bool PerimeterClient::begin(const char* ip, int port) {
     Serial.println("[PerimeterClient] Initialized");
     Serial.printf("[PerimeterClient] Sender: http://%s:%d\n", _senderIP.c_str(), _senderPort);
 
-    // Prøv at hente status for at verificere forbindelse
-    if (updateStatus()) {
-        Serial.println("[PerimeterClient] Connection verified");
-        return true;
-    } else {
-        Serial.println("[PerimeterClient] WARNING: Could not connect to sender");
-        Serial.println("[PerimeterClient] Check that sender is running and IP is correct");
-        return true;  // Returner true alligevel - vi prøver igen senere
-    }
+    // Ingen HTTP kald her: begin() kaldes før WiFi er startet.
+    // Status hentes løbende fra loop().
+    return true;
 }
 
 bool PerimeterClient::startSignal() {
@@ -110,7 +105,8 @@ bool PerimeterClient::resetSender() {
 }
 
 bool PerimeterClient::updateStatus() {
-    if (!_initialized) {
+    if (!_initialized || WiFi.status() != WL_CONNECTED) {
+        _connected = false;
         return false;
     }
 
@@ -142,6 +138,7 @@ int PerimeterClient::httpGet(const char* endpoint, String& response) {
     String url = buildURL(endpoint);
 
     http.begin(url);
+    http.setConnectTimeout(PERIMETER_API_TIMEOUT);
     http.setTimeout(PERIMETER_API_TIMEOUT);
 
     int httpCode = http.GET();
@@ -162,6 +159,7 @@ int PerimeterClient::httpPost(const char* endpoint, String& response) {
     String url = buildURL(endpoint);
 
     http.begin(url);
+    http.setConnectTimeout(PERIMETER_API_TIMEOUT);
     http.setTimeout(PERIMETER_API_TIMEOUT);
     http.addHeader("Content-Type", "application/json");
 

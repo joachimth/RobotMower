@@ -79,7 +79,7 @@ Se [PINOUT.md](PINOUT.md) for komplet pin diagram og forbindelser.
 
 **Andet:**
 - Relay: GPIO23
-- Battery ADC: GPIO19 (med voltage divider)
+- Battery ADC: GPIO19 - ⚠️ har ingen ADC, skal flyttes (se PINOUT.md)
 
 ## 🚀 Installation
 
@@ -330,11 +330,7 @@ RobotMower/
     ├── web/
     │   ├── WebServer.*         # HTTP server
     │   ├── WebAPI.*            # REST API
-    │   ├── WebSocket.*         # WebSocket handler
-    │   └── data/
-    │       ├── index.html      # Web interface
-    │       ├── style.css       # Styling
-    │       └── app.js          # Frontend JavaScript
+    │   └── WebSocket.*         # WebSocket handler
     └── utils/
         ├── Timer.*             # Non-blocking timers
         └── Math.*              # Math utilities

@@ -14,6 +14,14 @@
 extern void requestGyroCalibration();
 extern void requestMagCalibration();
 
+// Manuel kørsel - udføres af loop() i main.cpp. Returnerer false i fejltilstand.
+extern bool requestManualDrive(int speed);
+extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
+
+static void sendErrorState(AsyncWebServerRequest *request) {
+    request->send(409, "application/json", "{\"error\":\"Robot in ERROR state - restart required\"}");
+}
+
 WebAPI::WebAPI() {
     webServerPtr = nullptr;
     stateManagerPtr = nullptr;
@@ -386,17 +394,15 @@ void WebAPI::handleManualForward(AsyncWebServerRequest *request) {
         return;
     }
 
-    // Skift til manuel kontrol tilstand
-    if (stateManagerPtr != nullptr) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
-
     int speed = MOTOR_CRUISE_SPEED;
     if (request->hasParam("speed", true)) {
         speed = request->getParam("speed", true)->value().toInt();
     }
 
-    motorsPtr->forward(speed);
+    if (!requestManualDrive(abs(speed))) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"forward\",\"speed\":" + String(speed) + "}");
     Logger::info("API: Manual forward - speed: " + String(speed));
 }
@@ -407,17 +413,15 @@ void WebAPI::handleManualBackward(AsyncWebServerRequest *request) {
         return;
     }
 
-    // Skift til manuel kontrol tilstand
-    if (stateManagerPtr != nullptr) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
-
     int speed = MOTOR_CRUISE_SPEED;
     if (request->hasParam("speed", true)) {
         speed = request->getParam("speed", true)->value().toInt();
     }
 
-    motorsPtr->backward(speed);
+    if (!requestManualDrive(-abs(speed))) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"backward\",\"speed\":" + String(speed) + "}");
     Logger::info("API: Manual backward - speed: " + String(speed));
 }
@@ -428,17 +432,15 @@ void WebAPI::handleManualLeft(AsyncWebServerRequest *request) {
         return;
     }
 
-    // Skift til manuel kontrol tilstand
-    if (stateManagerPtr != nullptr) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
-
     int speed = MOTOR_TURN_SPEED;
     if (request->hasParam("speed", true)) {
         speed = request->getParam("speed", true)->value().toInt();
     }
 
-    motorsPtr->turnLeft(speed);
+    if (!requestManualSpeeds(-abs(speed) / 2, abs(speed))) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"left\",\"speed\":" + String(speed) + "}");
     Logger::info("API: Manual left - speed: " + String(speed));
 }
@@ -449,17 +451,15 @@ void WebAPI::handleManualRight(AsyncWebServerRequest *request) {
         return;
     }
 
-    // Skift til manuel kontrol tilstand
-    if (stateManagerPtr != nullptr) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
-
     int speed = MOTOR_TURN_SPEED;
     if (request->hasParam("speed", true)) {
         speed = request->getParam("speed", true)->value().toInt();
     }
 
-    motorsPtr->turnRight(speed);
+    if (!requestManualSpeeds(abs(speed), -abs(speed) / 2)) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json", "{\"status\":\"right\",\"speed\":" + String(speed) + "}");
     Logger::info("API: Manual right - speed: " + String(speed));
 }
@@ -470,13 +470,10 @@ void WebAPI::handleManualStop(AsyncWebServerRequest *request) {
         return;
     }
 
+    // Bliv i manuel tilstand - "Stop" i hovedkontrollen går tilbage til IDLE.
+    // Stop også direkte her, så der ikke ventes på loop().
+    requestManualDrive(0);
     motorsPtr->stop();
-
-    // Bliv i manuel tilstand - lad brugeren bestemme når de vil forlade manuel mode
-    // De kan bruge "Stop" knappen i hovedkontrollen for at gå tilbage til IDLE
-    if (stateManagerPtr != nullptr && stateManagerPtr->getState() != STATE_MANUAL) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
 
     request->send(200, "application/json", "{\"status\":\"stopped\"}");
     Logger::info("API: Manual stop");
@@ -493,15 +490,13 @@ void WebAPI::handleManualSetSpeed(AsyncWebServerRequest *request) {
         return;
     }
 
-    // Skift til manuel kontrol tilstand
-    if (stateManagerPtr != nullptr) {
-        stateManagerPtr->setState(STATE_MANUAL);
-    }
-
     int leftSpeed = request->getParam("left", true)->value().toInt();
     int rightSpeed = request->getParam("right", true)->value().toInt();
 
-    motorsPtr->setSpeed(leftSpeed, rightSpeed);
+    if (!requestManualSpeeds(leftSpeed, rightSpeed)) {
+        sendErrorState(request);
+        return;
+    }
     request->send(200, "application/json",
                  "{\"status\":\"speed_set\",\"left\":" + String(leftSpeed) +
                  ",\"right\":" + String(rightSpeed) + "}");
@@ -629,6 +624,11 @@ void WebAPI::handlePerimeterStop(AsyncWebServerRequest *request) {
 void WebAPI::handlePerimeterCalibrate(AsyncWebServerRequest *request) {
     if (perimeterReceiverPtr == nullptr) {
         request->send(500, "application/json", "{\"error\":\"Perimeter receiver not initialized\"}");
+        return;
+    }
+
+    if (!perimeterReceiverPtr->isEnabled()) {
+        request->send(400, "application/json", "{\"error\":\"Perimeter receiver is disabled - check PERIMETER_SIGNAL_PIN\"}");
         return;
     }
 

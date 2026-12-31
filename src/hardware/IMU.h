@@ -34,8 +34,9 @@ public:
     /**
      * Kalibrerer gyroscope (robot skal stå stille!)
      * @param samples Antal samples til kalibrering (default 500)
+     * @return false hvis robotten bevægede sig (gammel kalibrering beholdes)
      */
-    void calibrateGyro(uint16_t samples = 500);
+    bool calibrateGyro(uint16_t samples = 500);
 
     /**
      * Sæt magnetometer kalibrerings værdier (hard/soft iron)
@@ -109,7 +110,7 @@ public:
 
     /**
      * Hent nuværende heading (retning)
-     * @return Heading i grader (0-360)
+     * @return Heading i grader (0-360), voksende med uret som et kompas
      */
     float getHeading();
 
@@ -153,6 +154,12 @@ public:
      * @return true hvis væltet
      */
     bool isTilted();
+
+    /**
+     * Tjek om IMU leverer friske målinger
+     * @return true hvis sidste gyldige måling er under 1 sekund gammel
+     */
+    bool isHealthy();
 
     /**
      * Print IMU værdier til Serial (debug)
@@ -242,6 +249,8 @@ private:
     float _heading;               // Fused heading i radianer
     float _pitch;                 // Pitch i radianer
     float _roll;                  // Roll i radianer
+    bool _headingValid;           // false = hent start-heading fra magnetometer
+    unsigned long _lastGoodUpdate; // millis() ved sidste gyldige måling
 
     // ========== Filter Parametre ==========
     float _alpha;                 // Complementary filter koefficient (default 0.98)

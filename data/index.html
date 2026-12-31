@@ -8,164 +8,194 @@
 </head>
 <body>
     <div class="container">
+        <!-- Header -->
         <header>
             <h1>🤖 Robot Plæneklipper</h1>
-            <div class="connection-status" id="wsStatus">
-                <span class="status-dot offline"></span>
-                <span class="status-text">Offline</span>
+            <div class="connection-status" id="connectionStatus">
+                <span class="status-dot" id="statusDot"></span>
+                <span id="connectionText">Forbinder...</span>
             </div>
         </header>
 
-        <!-- Status Panel -->
-        <div class="panel">
-            <h2>Status</h2>
-            <div class="status-grid">
-                <div class="status-item">
-                    <div class="status-label">Tilstand</div>
-                    <div class="status-value" id="state">UNKNOWN</div>
+        <!-- Main Dashboard -->
+        <main class="dashboard">
+            <!-- Status Panel -->
+            <section class="panel status-panel">
+                <h2>Status</h2>
+                <div class="status-grid">
+                    <div class="status-item">
+                        <label>Tilstand:</label>
+                        <span id="robotState" class="value">-</span>
+                    </div>
+                    <div class="status-item">
+                        <label>Batteri:</label>
+                        <span id="batteryVoltage" class="value">-</span>
+                    </div>
+                    <div class="status-item">
+                        <label>Retning:</label>
+                        <span id="heading" class="value">-</span>
+                    </div>
+                    <div class="status-item">
+                        <label>Uptime:</label>
+                        <span id="uptime" class="value">-</span>
+                    </div>
                 </div>
-                <div class="status-item">
-                    <div class="status-label">Batteri</div>
-                    <div class="status-value" id="battery">--V (--)</div>
+
+                <!-- Battery Bar -->
+                <div class="battery-container">
+                    <div class="battery-bar">
+                        <div id="batteryLevel" class="battery-level"></div>
+                    </div>
+                    <span id="batteryPercent" class="battery-text">-</span>
                 </div>
-                <div class="status-item">
-                    <div class="status-label">Retning</div>
-                    <div class="status-value" id="heading">--°</div>
+            </section>
+
+            <!-- Control Panel -->
+            <section class="panel control-panel">
+                <h2>Kontrol</h2>
+                <div class="button-grid">
+                    <button id="btnStart" class="btn btn-primary">Start</button>
+                    <button id="btnStop" class="btn btn-danger">Stop</button>
+                    <button id="btnPause" class="btn btn-warning">Pause</button>
+                    <button id="btnCalibrate" class="btn btn-secondary">Kalibrér</button>
                 </div>
-                <div class="status-item">
-                    <div class="status-label">Uptime</div>
-                    <div class="status-value" id="uptime">--</div>
+            </section>
+
+            <!-- Manual Control Panel -->
+            <section class="panel manual-control-panel">
+                <h2>Manuel Kontrol</h2>
+                <div class="manual-controls">
+                    <div class="direction-pad">
+                        <button id="btnForward" class="btn-direction btn-forward" title="Frem (Pil op)">▲</button>
+                        <div class="middle-row">
+                            <button id="btnLeft" class="btn-direction btn-left" title="Venstre (Pil venstre)">◄</button>
+                            <button id="btnManualStop" class="btn-direction btn-stop" title="Stop (Mellemrum)">■</button>
+                            <button id="btnRight" class="btn-direction btn-right" title="Højre (Pil højre)">►</button>
+                        </div>
+                        <button id="btnBackward" class="btn-direction btn-backward" title="Tilbage (Pil ned)">▼</button>
+                    </div>
+                    <div class="manual-speed-control">
+                        <label for="manualSpeed">Hastighed:</label>
+                        <input type="range" id="manualSpeed" min="100" max="255" value="200">
+                        <span id="manualSpeedValue">200</span>
+                    </div>
+                    <div class="cutting-control">
+                        <button id="btnCuttingStart" class="btn btn-success">Start Klippemotor</button>
+                        <button id="btnCuttingStop" class="btn btn-danger">Stop Klippemotor</button>
+                    </div>
                 </div>
+            </section>
+
+            <!-- Sensor Visualization -->
+            <section class="panel sensor-panel">
+                <h2>Sensorer</h2>
+                <canvas id="sensorCanvas" width="300" height="200"></canvas>
+                <div class="sensor-values">
+                    <div class="sensor-value">
+                        <label>Venstre:</label>
+                        <span id="sensorLeft">-</span> cm
+                    </div>
+                    <div class="sensor-value">
+                        <label>Midten:</label>
+                        <span id="sensorMiddle">-</span> cm
+                    </div>
+                    <div class="sensor-value">
+                        <label>Højre:</label>
+                        <span id="sensorRight">-</span> cm
+                    </div>
+                </div>
+            </section>
+
+            <!-- Compass -->
+            <section class="panel compass-panel">
+                <h2>Kompas</h2>
+                <canvas id="compassCanvas" width="200" height="200"></canvas>
+                <div class="compass-value">
+                    <span id="compassHeading">0</span>°
+                </div>
+            </section>
+
+            <!-- IMU Kalibrering Panel -->
+            <section class="panel imu-panel">
+                <h2>IMU Kalibrering</h2>
+                <div class="imu-status">
+                    <div class="status-item">
+                        <label>Magnetometer:</label>
+                        <span id="magStatus" class="status-badge">-</span>
+                    </div>
+                    <div class="status-item">
+                        <label>Gyro:</label>
+                        <span id="gyroStatus" class="status-badge">-</span>
+                    </div>
+                </div>
+                <div class="calibration-buttons">
+                    <button id="btnCalibrateGyro" class="btn btn-secondary">Kalibrér Gyro</button>
+                    <button id="btnCalibrateMag" class="btn btn-primary">Kalibrér Magnetometer</button>
+                </div>
+                <p class="hint">Gyro: Hold robotten stille. Magnetometer: Roter robotten langsomt.</p>
+            </section>
+
+        <!-- Kalibrerings Modal -->
+        <div id="calibrationModal" class="modal hidden">
+            <div class="modal-content">
+                <h2 id="calModalTitle">Kalibrering</h2>
+                <div class="cal-instructions">
+                    <p id="calInstructions">Instruktioner vises her...</p>
+                </div>
+                <div class="cal-progress-container">
+                    <div class="cal-progress-bar">
+                        <div id="calProgressFill" class="cal-progress-fill"></div>
+                    </div>
+                    <span id="calProgressText">0%</span>
+                </div>
+                <div class="cal-status">
+                    <p id="calStatusText">Venter...</p>
+                </div>
+                <button id="btnCancelCalibration" class="btn btn-danger">Afbryd</button>
             </div>
         </div>
 
-        <!-- Sensorer -->
-        <div class="panel">
-            <h2>Sensorer</h2>
-            <div class="sensor-grid">
-                <div class="sensor">
-                    <div class="sensor-label">Venstre</div>
-                    <div class="sensor-value" id="sensorLeft">-- cm</div>
-                    <div class="sensor-bar">
-                        <div class="sensor-fill" id="sensorLeftBar"></div>
+            <!-- Logs -->
+            <section class="panel logs-panel">
+                <h2>Debug Logs</h2>
+                <div class="logs-controls">
+                    <button id="btnClearLogs" class="btn btn-small">Ryd Logs</button>
+                    <label>
+                        <input type="checkbox" id="chkAutoScroll" checked>
+                        Auto-scroll
+                    </label>
+                </div>
+                <div id="logs" class="logs-container"></div>
+            </section>
+
+            <!-- Settings -->
+            <section class="panel settings-panel">
+                <h2>Indstillinger</h2>
+                <div class="settings-grid">
+                    <div class="setting-item">
+                        <label for="obstacleThreshold">Forhindring Tærskel:</label>
+                        <input type="number" id="obstacleThreshold" min="10" max="100" value="30">
+                        <span>cm</span>
+                    </div>
+                    <div class="setting-item">
+                        <label for="rowWidth">Række Bredde:</label>
+                        <input type="number" id="rowWidth" min="20" max="50" value="30">
+                        <span>cm</span>
+                    </div>
+                    <div class="setting-item">
+                        <label for="motorSpeed">Motor Hastighed:</label>
+                        <input type="range" id="motorSpeed" min="100" max="255" value="200">
+                        <span id="motorSpeedValue">200</span>
                     </div>
                 </div>
-                <div class="sensor">
-                    <div class="sensor-label">Midt</div>
-                    <div class="sensor-value" id="sensorMiddle">-- cm</div>
-                    <div class="sensor-bar">
-                        <div class="sensor-fill" id="sensorMiddleBar"></div>
-                    </div>
-                </div>
-                <div class="sensor">
-                    <div class="sensor-label">Højre</div>
-                    <div class="sensor-value" id="sensorRight">-- cm</div>
-                    <div class="sensor-bar">
-                        <div class="sensor-fill" id="sensorRightBar"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
+                <button id="btnSaveSettings" class="btn btn-primary">Gem Indstillinger</button>
+            </section>
+        </main>
 
-        <!-- Strømovervågning -->
-        <div class="panel">
-            <h2>⚡ Strømovervågning (BTS7960)</h2>
-            <div class="current-grid">
-                <div class="current-item">
-                    <div class="current-label">Venstre Motor</div>
-                    <div class="current-value" id="currentLeft">-- A</div>
-                    <div class="current-bar">
-                        <div class="current-fill" id="currentLeftBar"></div>
-                    </div>
-                </div>
-                <div class="current-item">
-                    <div class="current-label">Højre Motor</div>
-                    <div class="current-value" id="currentRight">-- A</div>
-                    <div class="current-bar">
-                        <div class="current-fill" id="currentRightBar"></div>
-                    </div>
-                </div>
-                <div class="current-item highlight">
-                    <div class="current-label">Total Strøm</div>
-                    <div class="current-value" id="currentTotal">-- A</div>
-                </div>
-            </div>
-            <div class="current-warning" id="currentWarning" style="display:none;">
-                ⚠️ Advarsel: Høj strømforbrug!
-            </div>
-        </div>
-
-        <!-- Manuel Kontrol -->
-        <div class="panel">
-            <h2>Manuel Kontrol</h2>
-
-            <div class="control-section">
-                <h3>Motorer</h3>
-                <div class="control-pad">
-                    <button class="control-btn" id="btnForward" data-action="forward">
-                        <span>▲</span><br>Fremad
-                    </button>
-                    <div class="control-row">
-                        <button class="control-btn" id="btnLeft" data-action="left">
-                            <span>◀</span><br>Venstre
-                        </button>
-                        <button class="control-btn stop-btn" id="btnStop" data-action="stop">
-                            <span>■</span><br>STOP
-                        </button>
-                        <button class="control-btn" id="btnRight" data-action="right">
-                            <span>▶</span><br>Højre
-                        </button>
-                    </div>
-                    <button class="control-btn" id="btnBackward" data-action="backward">
-                        <span>▼</span><br>Baglæns
-                    </button>
-                </div>
-
-                <div class="speed-control">
-                    <label for="speedSlider">Hastighed: <span id="speedValue">200</span></label>
-                    <input type="range" id="speedSlider" min="100" max="255" value="200">
-                </div>
-            </div>
-
-            <div class="control-section">
-                <h3>Klippermotor</h3>
-                <div class="cutting-controls">
-                    <button class="btn btn-success" id="btnCuttingStart">Start Klipning</button>
-                    <button class="btn btn-danger" id="btnCuttingStop">Stop Klipning</button>
-                    <div class="cutting-status" id="cuttingStatus">Status: Stoppet</div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Automatisk Kørsel -->
-        <div class="panel">
-            <h2>Automatisk Kørsel</h2>
-            <div class="auto-controls">
-                <button class="btn btn-primary" id="btnStart">Start Klipning</button>
-                <button class="btn btn-warning" id="btnPause">Pause</button>
-                <button class="btn btn-danger" id="btnStopMowing">Stop</button>
-                <button class="btn btn-secondary" id="btnCalibrate">Kalibrér IMU</button>
-            </div>
-        </div>
-
-        <!-- Motor Information -->
-        <div class="panel">
-            <h2>Motor Information</h2>
-            <div class="motor-info">
-                <div class="motor-status">
-                    <span>Venstre Motor:</span>
-                    <span id="motorLeft">0</span>
-                </div>
-                <div class="motor-status">
-                    <span>Højre Motor:</span>
-                    <span id="motorRight">0</span>
-                </div>
-                <div class="motor-status">
-                    <span>Status:</span>
-                    <span id="motorMoving">Stoppet</span>
-                </div>
-            </div>
-        </div>
+        <!-- Footer -->
+        <footer>
+            <p>Robot Mower v1.0 | ESP32-S3 | <span id="freeHeap">-</span> KB free</p>
+        </footer>
     </div>
 
     <script src="app.js"></script>

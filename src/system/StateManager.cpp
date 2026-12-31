@@ -4,6 +4,7 @@ StateManager::StateManager() {
     currentState = STATE_IDLE;
     previousState = STATE_IDLE;
     stateStartTime = 0;
+    changeCount = 0;
     lastError = "";
     initialized = false;
 }
@@ -48,6 +49,7 @@ void StateManager::setState(RobotState newState) {
     // Skift til ny state
     currentState = newState;
     stateStartTime = millis();
+    changeCount = changeCount + 1;
 
     // Enter handler for ny state
     onStateEnter(previousState, currentState);

@@ -44,6 +44,11 @@ public:
     bool begin();
 
     /**
+     * false hvis modtageren er slået fra (f.eks. forkert pin)
+     */
+    bool isEnabled() const { return _initialized; }
+
+    /**
      * Opdaterer signal læsninger (skal kaldes ofte i loop)
      */
     void update();

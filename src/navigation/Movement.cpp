@@ -8,8 +8,9 @@ Movement::Movement() {
     movingForward = false;
     movingBackward = false;
     lastError = 0.0;
-    integralError = 0.0;
-    lastUpdate = 0;
+    integralTerm = 0.0;
+    lastPIDTime = 0;
+    pidActive = false;
     initialized = false;
 }
 
@@ -33,21 +34,23 @@ void Movement::driveStraight(int speed) {
         return;
     }
 
-    movingForward = true;
-    movingBackward = false;
+    // Start forfra hvis vi kommer fra stilstand, drejning eller modsat retning
+    if ((speed >= 0 && !movingForward) || (speed < 0 && !movingBackward)) {
+        resetPID();
+    }
+
+    movingForward = (speed >= 0);
+    movingBackward = (speed < 0);
     turningActive = false;
 
-    // Hent nuværende heading
-    float currentHeading = imuPtr->getHeading();
-
     // Korrigér kurs for at holde target heading
-    correctDrift(currentHeading, targetHeading);
+    correctDrift(speed);
 
     #if DEBUG_NAVIGATION
     static unsigned long lastDebug = 0;
     if (millis() - lastDebug > 1000) {
         Logger::debug("Driving straight - Target: " + String(targetHeading) +
-                     "° | Current: " + String(currentHeading) + "°");
+                     "° | Current: " + String(imuPtr->getHeading()) + "°");
         lastDebug = millis();
     }
     #endif
@@ -87,41 +90,18 @@ bool Movement::turnToHeading(float targetHeading) {
         return true; // Heading nået
     }
 
-    // Drej i korrekt retning
+    // Drej i korrekt retning, langsommere tæt på målet for ikke at skyde over
+    int turnSpeed = (abs(headingError) < 25.0) ? MOTOR_TURN_SPEED * 3 / 4 : MOTOR_TURN_SPEED;
+
     if (headingError > 0) {
         // Drej til højre (clockwise)
-        motorsPtr->turnRight(MOTOR_TURN_SPEED);
+        motorsPtr->turnRight(turnSpeed);
     } else {
         // Drej til venstre (counter-clockwise)
-        motorsPtr->turnLeft(MOTOR_TURN_SPEED);
+        motorsPtr->turnLeft(turnSpeed);
     }
 
     return false; // Stadig drejer
-}
-
-void Movement::backUp(int distance) {
-    if (!initialized) {
-        return;
-    }
-
-    movingBackward = true;
-    movingForward = false;
-    turningActive = false;
-
-    // Estimér tid baseret på distance og hastighed
-    // Antager MOTOR_BACKUP_SPEED giver ca. 15 cm/s (juster efter behov)
-    const float BACKUP_SPEED_CM_PER_SEC = 15.0;
-    int backupTime = (distance / BACKUP_SPEED_CM_PER_SEC) * 1000; // ms
-
-    Logger::debug("Backing up " + String(distance) + " cm");
-
-    motorsPtr->backward(MOTOR_BACKUP_SPEED);
-    delay(backupTime); // Simpel blocking delay for backup
-    motorsPtr->stop();
-
-    movingBackward = false;
-
-    Logger::debug("Backup complete");
 }
 
 void Movement::stop() {
@@ -134,9 +114,7 @@ void Movement::stop() {
     movingBackward = false;
     turningActive = false;
 
-    // Nulstil PID
-    lastError = 0.0;
-    integralError = 0.0;
+    resetPID();
 }
 
 void Movement::turnInPlace(Direction direction, int speed) {
@@ -164,66 +142,85 @@ bool Movement::isTurning() {
 }
 
 void Movement::setTargetHeading(float heading) {
-    targetHeading = MowerMath::normalizeAngle(heading);
-    Logger::debug("Target heading set to: " + String(targetHeading) + "°");
+    float newHeading = MowerMath::normalizeAngle(heading);
+
+    // Kaldes løbende - reagér kun når målet reelt ændrer sig
+    if (abs(MowerMath::angleDifference(targetHeading, newHeading)) > 0.5) {
+        resetPID();
+        Logger::debug("Target heading set to: " + String(newHeading) + "°");
+    }
+
+    targetHeading = newHeading;
+}
+
+void Movement::holdCurrentHeading() {
+    if (!initialized) {
+        return;
+    }
+
+    targetHeading = imuPtr->getHeading();
+    resetPID();
 }
 
 float Movement::getTargetHeading() {
     return targetHeading;
 }
 
-void Movement::update() {
-    if (!initialized) {
+void Movement::resetPID() {
+    lastError = 0.0;
+    integralTerm = 0.0;
+    lastPIDTime = 0;
+    pidActive = false;
+}
+
+void Movement::correctDrift(int baseSpeed) {
+    unsigned long now = millis();
+
+    // Fast takt, så integral og differentiale ikke afhænger af loop-hastigheden
+    if (pidActive && now - lastPIDTime < MOTOR_PID_INTERVAL) {
         return;
     }
 
-    lastUpdate = millis();
+    int correction = 0;
 
-    // Opdater kun hvis vi kører lige fremad
-    if (movingForward && !turningActive) {
-        float currentHeading = imuPtr->getHeading();
-        correctDrift(currentHeading, targetHeading);
+    // Uden friske IMU data er en korrektion værre end ingen
+    if (imuPtr->isHealthy()) {
+        float error = MowerMath::angleDifference(imuPtr->getHeading(), targetHeading);
+        float dt = pidActive ? (now - lastPIDTime) / 1000.0 : 0.0;
+        correction = constrain(calculatePIDCorrection(error, dt), -100, 100);
     }
-}
 
-void Movement::correctDrift(float currentHeading, float targetHeading) {
-    // Beregn heading fejl
-    float error = MowerMath::angleDifference(currentHeading, targetHeading);
+    lastPIDTime = now;
+    pidActive = true;
 
-    // PID korrektion
-    int correction = calculatePIDCorrection(error);
+    // Heading vokser med uret. Positiv fejl = målet er til højre, så venstre
+    // hjul skal køre hurtigst. Gælder også baglæns, da farten har fortegn.
+    int leftSpeed = baseSpeed + correction;
+    int rightSpeed = baseSpeed - correction;
 
-    // Begrænse korrektion
-    correction = constrain(correction, -100, 100);
-
-    // Anvend korrektion til motor hastigheder
-    int baseSpeed = MOTOR_CRUISE_SPEED;
-    int leftSpeed = baseSpeed - correction;
-    int rightSpeed = baseSpeed + correction;
-
-    // Begrænse motor hastigheder
-    leftSpeed = constrain(leftSpeed, MOTOR_MIN_SPEED, MOTOR_MAX_SPEED);
-    rightSpeed = constrain(rightSpeed, MOTOR_MIN_SPEED, MOTOR_MAX_SPEED);
+    // Begge hjul skal blive ved med at køre i samme retning
+    if (baseSpeed >= 0) {
+        leftSpeed = constrain(leftSpeed, MOTOR_MIN_SPEED, MOTOR_MAX_SPEED);
+        rightSpeed = constrain(rightSpeed, MOTOR_MIN_SPEED, MOTOR_MAX_SPEED);
+    } else {
+        leftSpeed = constrain(leftSpeed, -MOTOR_MAX_SPEED, -MOTOR_MIN_SPEED);
+        rightSpeed = constrain(rightSpeed, -MOTOR_MAX_SPEED, -MOTOR_MIN_SPEED);
+    }
 
     motorsPtr->setSpeed(leftSpeed, rightSpeed);
 }
 
-int Movement::calculatePIDCorrection(float error) {
-    // Proportional
+int Movement::calculatePIDCorrection(float error, float dt) {
     float P = MOTOR_KP * error;
+    float D = 0.0;
 
-    // Integral (akkumuleret fejl)
-    integralError += error;
-    integralError = constrain(integralError, -100, 100); // Anti-windup
-    float I = MOTOR_KI * integralError;
-
-    // Derivative (ændring i fejl)
-    float D = MOTOR_KD * (error - lastError);
+    if (dt > 0.0) {
+        integralTerm += MOTOR_KI * error * dt;
+        integralTerm = constrain(integralTerm, -MOTOR_PID_I_MAX, MOTOR_PID_I_MAX); // Anti-windup
+        D = MOTOR_KD * MowerMath::angleDifference(lastError, error) / dt;
+    }
 
     lastError = error;
 
-    // Samlet PID output
-    float pidOutput = P + I + D;
-
-    return (int)pidOutput;
+    return (int)(P + integralTerm + D);
 }

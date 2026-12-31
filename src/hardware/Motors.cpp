@@ -83,7 +83,18 @@ void Motors::setSpeed(int leftSpeed, int rightSpeed) {
     currentRightSpeed = rightSpeed;
 
     #if DEBUG_MOTORS
-    Serial.printf("[Motors] Set speed - Left: %d, Right: %d\n", leftSpeed, rightSpeed);
+    // Log kun ændringer, og højst 2 gange i sekundet. Kaldes i hvert loop, og
+    // Serial blokerer, så konstant logning ville forsinke kursstyringen.
+    static int loggedLeft = 0, loggedRight = 0;
+    static unsigned long lastLog = 0;
+    bool changed = (leftSpeed != loggedLeft || rightSpeed != loggedRight);
+    bool stopped = (leftSpeed == 0 && rightSpeed == 0);
+    if (changed && (stopped || millis() - lastLog >= 500)) {
+        Serial.printf("[Motors] Set speed - Left: %d, Right: %d\n", leftSpeed, rightSpeed);
+        loggedLeft = leftSpeed;
+        loggedRight = rightSpeed;
+        lastLog = millis();
+    }
     #endif
 }
 
@@ -111,10 +122,6 @@ void Motors::turnRight(int speed) {
 
 void Motors::stop() {
     setSpeed(0, 0);
-
-    #if DEBUG_MOTORS
-    Serial.println("[Motors] Stopped");
-    #endif
 }
 
 void Motors::emergencyStop() {

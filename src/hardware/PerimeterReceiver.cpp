@@ -31,6 +31,14 @@ bool PerimeterReceiver::begin() {
 
     Serial.println("[Perimeter] Initializing receiver...");
 
+    // ADC2 giver altid 0 når WiFi kører. Efter centrering ligner det et meget
+    // kraftigt signal, og robotten tror konstant at den står på kablet.
+    if (!IS_ADC1_PIN(PERIMETER_SIGNAL_PIN)) {
+        Serial.printf("[Perimeter] GPIO%d cannot be used with WiFi - receiver DISABLED\n", PERIMETER_SIGNAL_PIN);
+        Serial.println("[Perimeter] Move the wire to GPIO 32-39 and update PERIMETER_SIGNAL_PIN");
+        return false;
+    }
+
     // Konfigurer ADC pin
     pinMode(PERIMETER_SIGNAL_PIN, INPUT);
 
@@ -90,6 +98,11 @@ String PerimeterReceiver::getDirectionString() const {
 }
 
 void PerimeterReceiver::calibrate() {
+    if (!_initialized) {
+        Serial.println("[Perimeter] Cannot calibrate - receiver is disabled");
+        return;
+    }
+
     Serial.println("[Perimeter] Starting calibration...");
     Serial.println("[Perimeter] Place coil directly on the wire!");
 
