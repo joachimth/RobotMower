@@ -299,6 +299,14 @@ void loop() {
 void initializeHardware() {
     Logger::info("Initializing hardware...");
 
+    // Cutting Mechanism først: relæets pin svæver indtil den sættes LOW, og
+    // kalibreringen af gyroen længere nede tager flere sekunder
+    if (!cuttingMech.begin()) {
+        Logger::error("Failed to initialize Cutting Mechanism");
+        stateManager.handleError("Cutting mechanism initialization failed");
+        return;
+    }
+
     // Motors
     if (!motors.begin()) {
         Logger::error("Failed to initialize Motors");
@@ -334,13 +342,6 @@ void initializeHardware() {
     //     // Not critical, continue
     // }
     // #endif
-
-    // Cutting Mechanism
-    if (!cuttingMech.begin()) {
-        Logger::error("Failed to initialize Cutting Mechanism");
-        stateManager.handleError("Cutting mechanism initialization failed");
-        return;
-    }
 
     // Battery
     if (!battery.begin()) {
