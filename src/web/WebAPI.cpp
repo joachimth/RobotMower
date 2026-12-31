@@ -16,6 +16,10 @@ extern bool requestGyroCalibration();
 extern bool requestMagCalibration();
 extern void requestErrorReset();
 
+// Kniven
+extern const char* requestCuttingStart();
+extern bool requestCuttingLock(bool locked);
+
 // Manuel kørsel - udføres af loop() i main.cpp. Returnerer false i fejltilstand.
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
@@ -175,6 +179,21 @@ void WebAPI::setupRoutes() {
         handleCuttingStart(request);
     });
 
+    // POST /api/cutting/unlock
+    server->on("/api/cutting/unlock", HTTP_POST, [](AsyncWebServerRequest *request) {
+        if (!requestCuttingLock(false)) {
+            sendErrorState(request);
+            return;
+        }
+        request->send(200, "application/json", "{\"status\":\"unlocked\"}");
+    });
+
+    // POST /api/cutting/lock
+    server->on("/api/cutting/lock", HTTP_POST, [](AsyncWebServerRequest *request) {
+        requestCuttingLock(true);
+        request->send(200, "application/json", "{\"status\":\"locked\"}");
+    });
+
     // POST /api/cutting/stop
     server->on("/api/cutting/stop", HTTP_POST, [this](AsyncWebServerRequest *request) {
         handleCuttingStop(request);
@@ -232,6 +251,7 @@ void WebAPI::handleStart(AsyncWebServerRequest *request) {
 void WebAPI::handleStop(AsyncWebServerRequest *request) {
     if (stateManagerPtr != nullptr) {
         stateManagerPtr->stopMowing();
+        requestCuttingLock(true);
         request->send(200, "application/json", "{\"status\":\"stopped\"}");
         Logger::info("API: Stop mowing requested");
     } else {
@@ -547,13 +567,16 @@ void WebAPI::handleCuttingStart(AsyncWebServerRequest *request) {
         return;
     }
 
-    cuttingMechPtr->start();
-    if (!cuttingMechPtr->isRunning()) {
-        request->send(409, "application/json", "{\"error\":\"Safety lock is active\"}");
+    bool wasRunning = cuttingMechPtr->isRunning();
+    const char* error = requestCuttingStart();
+    if (error != nullptr) {
+        request->send(409, "application/json", "{\"error\":\"" + String(error) + "\"}");
         return;
     }
     request->send(200, "application/json", "{\"status\":\"cutting_started\"}");
-    Logger::info("API: Cutting mechanism started");
+    if (!wasRunning) {
+        Logger::info("API: Cutting mechanism started");
+    }
 }
 
 void WebAPI::handleCuttingStop(AsyncWebServerRequest *request) {
@@ -562,7 +585,8 @@ void WebAPI::handleCuttingStop(AsyncWebServerRequest *request) {
         return;
     }
 
-    cuttingMechPtr->stop();
+    // Lås også, ellers starter kniven igen med det samme under klipning
+    requestCuttingLock(true);
     request->send(200, "application/json", "{\"status\":\"cutting_stopped\"}");
     Logger::info("API: Cutting mechanism stopped");
 }

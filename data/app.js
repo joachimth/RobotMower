@@ -69,6 +69,7 @@ function initializeEventListeners() {
     // Cutting motor control
     document.getElementById('btnCuttingStart').addEventListener('click', handleCuttingStart);
     document.getElementById('btnCuttingStop').addEventListener('click', handleCuttingStop);
+    document.getElementById('btnBladeLock').addEventListener('click', handleBladeLock);
 
     // Logs controls
     document.getElementById('btnClearLogs').addEventListener('click', clearLogs);
@@ -262,6 +263,9 @@ function updateDashboard(data) {
     // State
     if (data.state) {
         document.getElementById('robotState').textContent = data.error ? `${data.state}: ${data.error}` : data.state;
+        if (data.cutting) {
+            showBlade(data.cutting);
+        }
         document.getElementById('btnResetError').classList.toggle('hidden', data.state !== 'ERROR');
     }
 
@@ -501,6 +505,7 @@ function handleStart() { sendCommand('/api/start', 'Start kommando sendt', 'Fejl
 function handleStop() {
     driveId++; // Stop også en manuel kørsel der er i gang
     driving = false;
+    cuttingId++;
     sendCommand('/api/stop', 'Stop kommando sendt', 'Fejl ved stop');
 }
 function handlePause() { sendCommand('/api/pause', 'Pause kommando sendt', 'Fejl ved pause'); }
@@ -624,8 +629,62 @@ async function handleManualStop() {
     }
 }
 
-function handleCuttingStart() { sendCommand('/api/cutting/start', 'Klippemotor startet', 'Klippemotor kunne ikke startes'); }
-function handleCuttingStop() { sendCommand('/api/cutting/stop', 'Klippemotor stoppet', 'Fejl ved stop af klippemotor'); }
+const CUTTING_REPEAT_MS = 1000; // Robotten stopper selv kniven efter 3 sekunder uden kommando
+let cuttingId = 0;
+let bladeLocked = true;
+
+async function handleCuttingStart() {
+    const id = ++cuttingId;
+    let started = false;
+
+    while (id === cuttingId) {
+        try {
+            const response = await fetch('/api/cutting/start', {
+                method: 'POST',
+                signal: AbortSignal.timeout(2000)
+            });
+            if (id !== cuttingId) {
+                return;
+            }
+            if (!response.ok) {
+                const data = await response.json().catch(() => ({}));
+                addLog(started ? 'warn' : 'error', 'Klippemotor kører ikke: ' + (data.error || response.status));
+                return;
+            }
+            if (!started) {
+                addLog('info', 'Klippemotor startet');
+                started = true;
+            }
+        } catch(e) {
+            // Start ikke kniven igen af sig selv når forbindelsen kommer tilbage
+            addLog('error', 'Ingen kontakt - kniven stopper selv: ' + e.message);
+            return;
+        }
+        await new Promise(resolve => setTimeout(resolve, CUTTING_REPEAT_MS));
+    }
+}
+
+function handleCuttingStop() {
+    cuttingId++;
+    sendCommand('/api/cutting/stop', 'Kniven er stoppet og låst', 'Fejl ved stop af klippemotor');
+}
+
+function handleBladeLock() {
+    if (!bladeLocked) {
+        handleCuttingStop();
+        return;
+    }
+    if (confirm('Lås kniven op? Den starter, når du trykker Start. Hold mennesker og dyr væk.')) {
+        sendCommand('/api/cutting/unlock', 'Kniven er låst op', 'Kniven kunne ikke låses op');
+    }
+}
+
+function showBlade(cutting) {
+    bladeLocked = cutting.safetyLocked;
+    document.getElementById('bladeStatus').textContent =
+        cutting.running ? 'Kører' : (bladeLocked ? 'Låst' : 'Låst op');
+    document.getElementById('btnBladeLock').textContent = bladeLocked ? 'Lås kniven op' : 'Lås kniven';
+}
 
 // Keyboard Control Handler
 function handleKeyboardControl(event) {

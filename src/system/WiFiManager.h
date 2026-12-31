@@ -110,7 +110,13 @@ private:
     bool connectWiFi(const String& ssid, const String& password);
 
     /**
-     * Indlæs credentials fra NVS
+     * Start et forbindelsesforsøg uden at vente. Skifter mellem det gemte
+     * netværk og det fra Credentials.h, hvis begge findes.
+     */
+    void startConnect();
+
+    /**
+     * Indlæs credentials fra NVS, ellers fra Credentials.h
      * @return true hvis credentials fundet
      */
     bool loadCredentials();
@@ -136,10 +142,16 @@ private:
     String storedSSID;
     String storedPassword;
 
+    // Netværk fra Credentials.h (tomt hvis ikke udfyldt)
+    String defaultSSID;
+    String defaultPassword;
+    bool useDefaultNext = false;
+
     // Constants
     static const int MAX_FAILED_ATTEMPTS = 10;
     static const int RECONNECT_INTERVAL = 30000; // 30 sekunder
     static const int AP_RETRY_INTERVAL = 60000;  // 1 minut
+    static const int AP_RETRY_INTERVAL_IN_USE = 300000; // 5 minutter når portalen er i brug
 };
 
 #endif // WIFIMANAGER_H

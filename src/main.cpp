@@ -301,6 +301,8 @@ void loop() {
         }
     }
 
+    cuttingMech.update();
+
     // Update state manager
     stateManager.update();
 
@@ -589,6 +591,11 @@ bool backUp(int distanceCm) {
 }
 
 void handleIdleState() {
+    // Lås kniven hver gang robotten stopper
+    if (stateJustEntered) {
+        cuttingMech.setSafetyLock(true);
+    }
+
     // Robot er idle - venter på kommando
     motors.stop();
     cuttingMech.stop();
@@ -629,6 +636,43 @@ void handleManualState() {
     }
 
     handledSequence = command.sequence;
+
+    if (cuttingMech.isRunning() && cuttingMech.getTimeSinceStart() > MANUAL_CUTTING_TIMEOUT) {
+        Logger::warning("No cutting command received - stopping blade");
+        cuttingMech.stop();
+    }
+}
+
+/**
+ * Start klippemotoren manuelt (kaldes fra web). Skal gentages mens den kører.
+ * @return nullptr hvis den kører, ellers en fejltekst
+ */
+const char* requestCuttingStart() {
+    if (stateManager.hasError()) {
+        return "Robotten er i fejltilstand";
+    }
+    if (cuttingMech.isSafetyLocked()) {
+        return "Kniven er låst";
+    }
+    if (stateManager.getState() == STATE_IDLE && !requestManualDrive(0)) {
+        return "Robotten er ikke klar";
+    }
+    if (stateManager.getState() != STATE_MANUAL) {
+        return "Kniven styres automatisk under klipning";
+    }
+    return cuttingMech.start() ? nullptr : "Kniven er låst";
+}
+
+// Lås kniven op eller i (kaldes fra web). Kan ikke låses op i fejltilstand.
+bool requestCuttingLock(bool locked) {
+    if (!locked && stateManager.hasError()) {
+        return false;
+    }
+    if (cuttingMech.isSafetyLocked() != locked) {
+        Logger::info(locked ? "Blade locked" : "Blade UNLOCKED - keep clear!");
+    }
+    cuttingMech.setSafetyLock(locked);
+    return true;
 }
 
 // Gemmer en manuel kommando til loop(). Afvises i fejltilstand.
@@ -761,6 +805,9 @@ void handleMowingState() {
             }
         } else {
             pathPlanner.startNewPattern(imu.getHeading());
+        }
+        if (cuttingMech.isSafetyLocked()) {
+            Logger::warning("Blade is locked - driving without cutting");
         }
     }
 

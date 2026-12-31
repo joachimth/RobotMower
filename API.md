@@ -340,13 +340,25 @@ Starter klippermotor.
 }
 ```
 
-Svarer `409`, hvis sikkerhedslåsen er aktiv.
+Virker kun når robotten står stille eller køres manuelt. Gentag kommandoen hvert sekund, ellers stopper kniven efter 3 sekunder. Svarer `409`, hvis kniven er låst.
+
+---
+
+### POST /api/cutting/unlock
+
+Låser kniven op. Under klipning starter den derefter automatisk. Kniven låses igen ved stop, pause, fejl, genstart og efter 5 minutter uden brug.
+
+---
+
+### POST /api/cutting/lock
+
+Stopper og låser kniven.
 
 ---
 
 ### POST /api/cutting/stop
 
-Stopper klippermotor.
+Stopper og låser klippermotor.
 
 **Response:**
 ```json

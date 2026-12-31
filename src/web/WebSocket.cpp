@@ -7,6 +7,8 @@
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
 extern bool requestGyroCalibration();
+extern const char* requestCuttingStart();
+extern bool requestCuttingLock(bool locked);
 
 WebSocketHandler::WebSocketHandler() {
     ws = nullptr;
@@ -188,6 +190,7 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         }
         else if (command == "stop" && stateManagerPtr != nullptr) {
             stateManagerPtr->stopMowing();
+            requestCuttingLock(true);
             Logger::info("WS: Stop mowing");
         }
         else if (command == "pause" && stateManagerPtr != nullptr) {
@@ -222,11 +225,13 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         }
         // Håndter klippemotor kommandoer
         else if (command == "cuttingStart" && cuttingMechPtr != nullptr) {
-            cuttingMechPtr->start();
-            Logger::info("WS: Cutting started");
+            const char* error = requestCuttingStart();
+            if (error != nullptr) {
+                Logger::warning("WS: Cutting not started - " + String(error));
+            }
         }
         else if (command == "cuttingStop" && cuttingMechPtr != nullptr) {
-            cuttingMechPtr->stop();
+            requestCuttingLock(true);
             Logger::info("WS: Cutting stopped");
         }
         else {

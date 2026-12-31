@@ -151,6 +151,8 @@
 #define BATTERY_CHECK_INTERVAL      5000   // Batteri check interval (ms)
 #define WATCHDOG_TIMEOUT            10     // Genstart hvis loop() hænger så længe (sekunder)
 #define MANUAL_COMMAND_TIMEOUT      1000   // Stop hvis manuel kommando ikke gentages (ms)
+#define MANUAL_CUTTING_TIMEOUT      3000   // Stop kniven i manuel tilstand hvis start ikke gentages (ms)
+#define CUTTING_AUTO_LOCK_TIME      300000 // Lås kniven igen hvis den ikke bruges så længe (ms)
 
 // ============================================================================
 // BATTERI KONSTANTER

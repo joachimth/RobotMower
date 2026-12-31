@@ -172,6 +172,8 @@ Download ZIP fra GitHub → Arduino IDE → Sketch → Include Library → Add .
 **⚠️ Retry Logic:**
 - Robotten prøver automatisk at forbinde 10 gange
 - Efter 10 fejlede forsøg: Automatisk fallback til "RobotMower-Setup" hotspot
+- Mens hotspottet er tændt, prøver robotten stadig dit WiFi hvert minut (hvert 5. minut når nogen er på hotspottet)
+- Er der gemt et netværk via hotspottet og et i `Credentials.h`, prøves de på skift
 - Perfekt til recovery hvis WiFi skifter!
 
 ### 4. Upload

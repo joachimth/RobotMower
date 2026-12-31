@@ -4,6 +4,8 @@ CuttingMechanism::CuttingMechanism() {
     running = false;
     safetyLocked = true; // Start med safety lock aktiveret
     initialized = false;
+    lastStartTime = 0;
+    lastUseTime = 0;
 }
 
 bool CuttingMechanism::begin() {
@@ -21,27 +23,35 @@ bool CuttingMechanism::begin() {
     return true;
 }
 
-void CuttingMechanism::start() {
+void CuttingMechanism::update() {
+    if (!safetyLocked && !running && millis() - lastUseTime > CUTTING_AUTO_LOCK_TIME) {
+        setSafetyLock(true);
+    }
+}
+
+bool CuttingMechanism::start() {
     if (!initialized) {
-        Serial.println("[CuttingMechanism] Error: Not initialized");
-        return;
+        return false;
     }
 
-    if (safetyLocked) {
-        Serial.println("[CuttingMechanism] Cannot start - Safety lock is active!");
-        return;
+    portENTER_CRITICAL(&mux);
+    bool wasRunning = running;
+    if (!safetyLocked) {
+        digitalWrite(CUTTING_RELAY, HIGH);
+        running = true;
+        lastStartTime = millis();
     }
+    bool isOn = running;
+    portEXIT_CRITICAL(&mux);
 
-    if (running) {
-        Serial.println("[CuttingMechanism] Already running");
-        return;
+    if (isOn && !wasRunning) {
+        Serial.println("[CuttingMechanism] Started");
     }
+    return isOn;
+}
 
-    // Aktiver relay
-    digitalWrite(CUTTING_RELAY, HIGH);
-    running = true;
-
-    Serial.println("[CuttingMechanism] Started");
+unsigned long CuttingMechanism::getTimeSinceStart() {
+    return millis() - lastStartTime;
 }
 
 void CuttingMechanism::stop() {
@@ -49,15 +59,18 @@ void CuttingMechanism::stop() {
         return;
     }
 
-    if (!running) {
-        return;
-    }
-
-    // Deaktiver relay
+    portENTER_CRITICAL(&mux);
+    bool wasRunning = running;
     digitalWrite(CUTTING_RELAY, LOW);
     running = false;
+    if (wasRunning) {
+        lastUseTime = millis();
+    }
+    portEXIT_CRITICAL(&mux);
 
-    Serial.println("[CuttingMechanism] Stopped");
+    if (wasRunning) {
+        Serial.println("[CuttingMechanism] Stopped");
+    }
 }
 
 bool CuttingMechanism::isRunning() {
@@ -66,19 +79,31 @@ bool CuttingMechanism::isRunning() {
 
 void CuttingMechanism::emergencyStop() {
     // Øjeblikkelig stop - ignorer safety lock
+    portENTER_CRITICAL(&mux);
     digitalWrite(CUTTING_RELAY, LOW);
     running = false;
     safetyLocked = true; // Aktiver safety lock
+    portEXIT_CRITICAL(&mux);
 
     Serial.println("[CuttingMechanism] !!! EMERGENCY STOP ACTIVATED !!!");
 }
 
 void CuttingMechanism::setSafetyLock(bool locked) {
+    portENTER_CRITICAL(&mux);
+    bool changed = safetyLocked != locked;
     safetyLocked = locked;
-
+    lastUseTime = millis();
     if (locked) {
         // Hvis vi låser, stop automatisk
-        stop();
+        digitalWrite(CUTTING_RELAY, LOW);
+        running = false;
+    }
+    portEXIT_CRITICAL(&mux);
+
+    if (!changed) {
+        return;
+    }
+    if (locked) {
         Serial.println("[CuttingMechanism] Safety lock ACTIVATED");
     } else {
         Serial.println("[CuttingMechanism] Safety lock DEACTIVATED");
