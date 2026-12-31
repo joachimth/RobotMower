@@ -171,6 +171,7 @@ void updateMotorCurrent();
 void checkSafetyConditions();
 bool waitInState(unsigned long durationMs);
 bool backUp(int distanceCm);
+bool requestManualDrive(int speed);
 #if ENABLE_PERIMETER
 void updatePerimeter();
 void handlePerimeterBoundary();
