@@ -15,6 +15,7 @@ IMU::IMU()
       _magScaleX(1.0f), _magScaleY(1.0f), _magScaleZ(1.0f),
       _declination(0.0f),
       _heading(0), _pitch(0), _roll(0),
+      _headingValid(false), _lastGoodUpdate(0),
       _alpha(0.98f),
       _lastMicros(0),
       _initialized(false),
@@ -76,8 +77,6 @@ bool IMU::begin() {
             Serial.println("[IMU] !!! Run calibrateMag() for best heading accuracy !!!");
         }
     }
-
-    Serial.println("[IMU] !!! IMPORTANT: Run calibrateGyro() before use !!!");
 
     return true;
 }
@@ -196,10 +195,10 @@ bool IMU::detectMagnetometer() {
     return false;
 }
 
-void IMU::calibrateGyro(uint16_t samples) {
+bool IMU::calibrateGyro(uint16_t samples) {
     if (!_initialized) {
         Serial.println("[IMU] Error: Not initialized");
-        return;
+        return false;
     }
 
     Serial.println("[IMU] Starting gyro calibration...");
@@ -209,12 +208,15 @@ void IMU::calibrateGyro(uint16_t samples) {
 
     float sumX = 0, sumY = 0, sumZ = 0;
     uint16_t validSamples = 0;
+    float minZ = 9999.0f, maxZ = -9999.0f;
 
     for (uint16_t i = 0; i < samples; i++) {
         if (readAccelGyro()) {
             sumX += _gx;
             sumY += _gy;
             sumZ += _gz;
+            if (_gz < minZ) minZ = _gz;
+            if (_gz > maxZ) maxZ = _gz;
             validSamples++;
         }
         delay(2);
@@ -225,6 +227,16 @@ void IMU::calibrateGyro(uint16_t samples) {
         }
     }
     Serial.println();
+
+    // Pausen må ikke tælle med som rotation ved næste update()
+    _lastMicros = micros();
+
+    // Blev robotten drejet, ville bevægelsen blive gemt som fejlagtig bias
+    const float MAX_STILL_RANGE = 0.1f; // rad/s (ca. 6 grader/s)
+    if (validSamples > 0 && maxZ - minZ > MAX_STILL_RANGE) {
+        Serial.println("[IMU] Calibration rejected - robot was moving");
+        return false;
+    }
 
     if (validSamples > 0) {
         _gyroBiasX = sumX / validSamples;
@@ -237,9 +249,12 @@ void IMU::calibrateGyro(uint16_t samples) {
         _gyroCalibrated = true;
         _heading = 0;
         _headingOffset = 0;
-    } else {
-        Serial.println("[IMU] Calibration failed - no valid samples");
+        _headingValid = false;
+        return true;
     }
+
+    Serial.println("[IMU] Calibration failed - no valid samples");
+    return false;
 }
 
 void IMU::setMagCalibration(float biasX, float biasY, float biasZ,
@@ -288,13 +303,14 @@ bool IMU::update() {
     }
 
     // Læs magnetometer hvis tilgængelig
-    if (_magnetometerAvailable) {
-        readMagnetometer(); // Fejl her er ikke kritisk
+    // Et ukalibreret magnetometer forstyrres af motorerne og trækker kursen
+    // skævt, så det bruges først når det er kalibreret
+    bool useMag = false;
+    if (_magnetometerAvailable && _magCalibrated) {
+        useMag = readMagnetometer(); // Fejl her er ikke kritisk
     }
 
     // Anvend gyro bias korrektion
-    float gx = _gx - _gyroBiasX;
-    float gy = _gy - _gyroBiasY;
     float gz = _gz - _gyroBiasZ;
 
     // Low-pass filter på accelerometer
@@ -306,15 +322,17 @@ bool IMU::update() {
     _roll = atan2f(_ayLPF, _azLPF);
     _pitch = atan2f(-_axLPF, sqrtf(_ayLPF * _ayLPF + _azLPF * _azLPF));
 
-    // Beregn heading
-    float yawGyro = _heading + gz * dt;
+    // Beregn heading. Gyroens Z-akse er positiv mod uret, mens heading vokser
+    // med uret (som et kompas), derfor minus.
+    float yawGyro = _heading - gz * dt;
     yawGyro = wrapAngle(yawGyro);
 
-    if (_magnetometerAvailable) {
-        // Kalibreret magnetometer
-        float mx = (_mx - _magBiasX) * _magScaleX;
-        float my = (_my - _magBiasY) * _magScaleY;
-        float mz = (_mz - _magBiasZ) * _magScaleZ;
+    if (useMag) {
+        // Kalibreret magnetometer. AK8963 sidder drejet i forhold til
+        // accelerometer/gyro: X og Y er byttet om, og Z peger modsat.
+        float mx = (_my - _magBiasY) * _magScaleY;
+        float my = (_mx - _magBiasX) * _magScaleX;
+        float mz = -(_mz - _magBiasZ) * _magScaleZ;
 
         // Tilt-kompenseret magnetometer heading
         float cosPitch = cosf(_pitch);
@@ -322,19 +340,26 @@ bool IMU::update() {
         float cosRoll = cosf(_roll);
         float sinRoll = sinf(_roll);
 
-        float mx2 = mx * cosPitch + mz * sinPitch;
-        float my2 = mx * sinRoll * sinPitch + my * cosRoll - mz * sinRoll * cosPitch;
+        float mx2 = mx * cosPitch + (my * sinRoll + mz * cosRoll) * sinPitch;
+        float my2 = my * cosRoll - mz * sinRoll;
 
-        float yawMag = atan2f(-my2, mx2) + _declination;
+        // Med uret fra nord (magnetometerets Y peger mod venstre)
+        float yawMag = atan2f(my2, mx2) + _declination;
         yawMag = wrapAngle(yawMag);
 
+        if (!_headingValid) {
+            // Første måling: start på den rigtige retning
+            yawGyro = yawMag;
+        }
+
         // Complementary filter: fuser gyro og magnetometer
+        // _alpha gælder for 50 ms og omregnes til den faktiske tid
         // Håndter wrap-around ved ±PI
         float diff = yawMag - yawGyro;
         if (diff > PI) diff -= 2.0f * PI;
         if (diff < -PI) diff += 2.0f * PI;
 
-        _heading = wrapAngle(yawGyro + (1.0f - _alpha) * diff);
+        _heading = wrapAngle(yawGyro + (1.0f - powf(_alpha, dt / 0.05f)) * diff);
     } else {
         // Ingen magnetometer - brug kun gyro (vil drifte!)
         _heading = yawGyro;
@@ -353,6 +378,8 @@ bool IMU::update() {
         _heading = wrapAngle(_heading + encoderAlpha * diff);
     }
 
+    _headingValid = true;
+    _lastGoodUpdate = millis();
     return true;
 }
 
@@ -494,6 +521,10 @@ bool IMU::isTilted() {
     return (pitchDeg > TILT_THRESHOLD || rollDeg > TILT_THRESHOLD);
 }
 
+bool IMU::isHealthy() {
+    return _initialized && (millis() - _lastGoodUpdate < 1000);
+}
+
 void IMU::printValues() {
     Serial.printf("[IMU] Heading: %.1f° | Pitch: %.1f° | Roll: %.1f° | Mag: %s\n",
                   getHeading(), getPitch(), getRoll(),
@@ -625,6 +656,7 @@ bool IMU::calibrateMag(uint16_t durationSec) {
     _magScaleZ = avgRange / rangeZ;
 
     _magCalibrated = true;
+    _headingValid = false;
 
     Serial.println("[IMU] ========================================");
     Serial.println("[IMU] Magnetometer calibration complete!");

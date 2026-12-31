@@ -59,12 +59,14 @@ void WiFiManager::update() {
             failedAttempts++;
 
             if (hasCredentials) {
-                if (connectWiFi(storedSSID, storedPassword)) {
-                    Logger::info("Reconnected to WiFi");
-                    failedAttempts = 0;
-                } else if (failedAttempts >= MAX_FAILED_ATTEMPTS) {
+                if (failedAttempts >= MAX_FAILED_ATTEMPTS) {
                     Logger::error("Too many reconnect failures - starting AP mode");
                     startCaptivePortal();
+                } else {
+                    // Start forsøget og returnér straks. Resultatet tjekkes næste
+                    // gang, så motorerne ikke kører ustyret mens vi venter.
+                    WiFi.disconnect();
+                    WiFi.begin(storedSSID.c_str(), storedPassword.c_str());
                 }
             }
         } else {

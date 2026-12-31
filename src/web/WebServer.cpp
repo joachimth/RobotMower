@@ -92,7 +92,8 @@ void MowerWebServer::update() {
     if (currentTime - lastWiFiCheck > 30000) { // Hver 30 sekund
         lastWiFiCheck = currentTime;
 
-        if (!apMode && WiFi.status() != WL_CONNECTED) {
+        // WiFiManager genforbinder selv (uden at blokere)
+        if (wifiManager == nullptr && !apMode && WiFi.status() != WL_CONNECTED) {
             Logger::warning("WiFi connection lost - reconnecting...");
             wifiConnected = false;
             connectWiFi();

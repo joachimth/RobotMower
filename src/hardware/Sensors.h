@@ -24,10 +24,15 @@ public:
     bool begin();
 
     /**
-     * Opdaterer sensor målinger (non-blocking)
+     * Måler én sensor pr. kald på skift, så loop() højst blokeres i SENSOR_TIMEOUT
      * Kalder denne regelmæssigt i loop()
      */
     void update();
+
+    /**
+     * Måler alle tre sensorer med det samme (blokerer op til ca. 65 ms)
+     */
+    void updateAll();
 
     /**
      * Hent venstre sensor afstand
@@ -105,6 +110,7 @@ private:
 
     // Timing
     unsigned long lastUpdate;
+    uint8_t nextSensor;
 
     // Sensor tilstand
     bool sensorsInitialized;

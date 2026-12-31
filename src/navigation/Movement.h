@@ -30,8 +30,8 @@ public:
     bool begin(Motors* motors, IMU* imu);
 
     /**
-     * Kører lige fremad med automatisk kurs korrektion
-     * @param speed Hastighed (0-255)
+     * Kører lige med automatisk kurs korrektion. Skal kaldes løbende.
+     * @param speed Hastighed (-255 til 255, negativ = baglæns)
      */
     void driveStraight(int speed);
 
@@ -41,12 +41,6 @@ public:
      * @return true hvis heading er nået
      */
     bool turnToHeading(float targetHeading);
-
-    /**
-     * Bakker en specifik distance
-     * @param distance Distance i cm (cirka)
-     */
-    void backUp(int distance);
 
     /**
      * Stopper al bevægelse
@@ -79,31 +73,35 @@ public:
     void setTargetHeading(float heading);
 
     /**
+     * Brug nuværende retning som target heading og nulstil kursstyringen
+     */
+    void holdCurrentHeading();
+
+    /**
      * Hent nuværende target heading
      * @return Target heading
      */
     float getTargetHeading();
 
-    /**
-     * Opdater movement controller
-     * Kalder denne regelmæssigt i loop()
-     */
-    void update();
-
 private:
     /**
      * Korrigerer kurs for at holde target heading
-     * @param currentHeading Nuværende heading
-     * @param targetHeading Mål heading
+     * @param baseSpeed Grundhastighed (negativ = baglæns)
      */
-    void correctDrift(float currentHeading, float targetHeading);
+    void correctDrift(int baseSpeed);
+
+    /**
+     * Nulstiller PID controlleren
+     */
+    void resetPID();
 
     /**
      * Simpel PID controller til heading korrektion
-     * @param error Heading fejl
-     * @return Korrektions værdi
+     * @param error Heading fejl i grader (positiv = mål er til højre)
+     * @param dt Tid siden sidste beregning i sekunder
+     * @return Korrektions værdi (positiv = drej til højre)
      */
-    int calculatePIDCorrection(float error);
+    int calculatePIDCorrection(float error, float dt);
 
     // Hardware pointere
     Motors* motorsPtr;
@@ -117,10 +115,9 @@ private:
 
     // PID kontrol variabler
     float lastError;
-    float integralError;
-
-    // Timing
-    unsigned long lastUpdate;
+    float integralTerm;
+    unsigned long lastPIDTime;
+    bool pidActive;
 
     // State
     bool initialized;

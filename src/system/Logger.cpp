@@ -1,5 +1,15 @@
 #include "Logger.h"
 
+// Web handlers logger fra deres egen task, så bufferen skal beskyttes
+static SemaphoreHandle_t logMutex = nullptr;
+
+static String escapeJson(String text) {
+    text.replace("\\", "\\\\");
+    text.replace("\"", "\\\"");
+    text.replace("\n", "\\n");
+    return text;
+}
+
 // Static member initialization
 String Logger::logBuffer[LOG_BUFFER_SIZE];
 int Logger::logIndex = 0;
@@ -7,6 +17,10 @@ int Logger::logCount = 0;
 bool Logger::initialized = false;
 
 void Logger::begin() {
+    if (logMutex == nullptr) {
+        logMutex = xSemaphoreCreateMutex();
+    }
+
     // Ryd buffer
     for (int i = 0; i < LOG_BUFFER_SIZE; i++) {
         logBuffer[i] = "";
@@ -54,6 +68,8 @@ String Logger::getRecentLogs(int count) {
         return "[]";
     }
 
+    xSemaphoreTake(logMutex, portMAX_DELAY);
+
     if (count > logCount) {
         count = logCount;
     }
@@ -76,6 +92,7 @@ String Logger::getRecentLogs(int count) {
     }
 
     json += "]";
+    xSemaphoreGive(logMutex);
     return json;
 }
 
@@ -111,7 +128,7 @@ void Logger::log(LogLevel level, String message) {
         // Konverter til JSON format for buffer
         String jsonEntry = "{";
         jsonEntry += "\"level\":\"" + levelToString(level) + "\",";
-        jsonEntry += "\"message\":\"" + message + "\",";
+        jsonEntry += "\"message\":\"" + escapeJson(message) + "\",";
         jsonEntry += "\"timestamp\":" + String(millis());
         jsonEntry += "}";
 
@@ -142,6 +159,8 @@ String Logger::levelToString(LogLevel level) {
 }
 
 void Logger::addToBuffer(String entry) {
+    xSemaphoreTake(logMutex, portMAX_DELAY);
+
     // Tilføj til cirkulær buffer
     logBuffer[logIndex] = entry;
 
@@ -152,4 +171,6 @@ void Logger::addToBuffer(String entry) {
     if (logCount < LOG_BUFFER_SIZE) {
         logCount++;
     }
+
+    xSemaphoreGive(logMutex);
 }

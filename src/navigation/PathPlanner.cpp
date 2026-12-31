@@ -4,6 +4,7 @@ PathPlanner::PathPlanner() {
     rowWidth = MOWING_PATTERN_WIDTH;
     currentRow = 0;
     totalRows = MAX_ROWS;
+    baseHeading = 0.0;
     targetHeading = 0.0;
     turningRight = true;
     turning = false;
@@ -24,12 +25,14 @@ bool PathPlanner::begin() {
     return true;
 }
 
-void PathPlanner::startNewPattern() {
+void PathPlanner::startNewPattern(float startHeading) {
     if (!initialized) {
         return;
     }
 
     reset();
+    baseHeading = startHeading;
+    targetHeading = startHeading;
     patternActive = true;
     rowStartTime = millis();
 
@@ -77,9 +80,7 @@ bool PathPlanner::shouldTurn() {
     unsigned long timeInRow = millis() - rowStartTime;
 
     // Beregn estimeret distance baseret på tid og hastighed
-    // Antager MOTOR_CRUISE_SPEED giver ca. 20 cm/s (juster efter dit setup)
-    const float ESTIMATED_SPEED = 20.0; // cm/s
-    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_SPEED;
+    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_CRUISE_SPEED;
 
     // Drej når vi har kørt længde nok eller efter max tid
     if (distanceTraveled >= ROW_LENGTH_MAX || timeInRow >= 30000) { // Max 30 sekunder per række
@@ -135,8 +136,7 @@ void PathPlanner::update() {
 
     // Opdater distance tracking baseret på tid
     unsigned long timeInRow = millis() - rowStartTime;
-    const float ESTIMATED_SPEED = 20.0; // cm/s
-    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_SPEED;
+    distanceTraveled = (timeInRow / 1000.0) * ESTIMATED_CRUISE_SPEED;
 }
 
 void PathPlanner::startTurn() {
@@ -159,10 +159,10 @@ void PathPlanner::calculateNextHeading() {
 
     if (currentRow % 2 == 0) {
         // Lige rækker - kør i én retning
-        targetHeading = 0.0;
+        targetHeading = baseHeading;
     } else {
         // Ulige rækker - kør i modsat retning
-        targetHeading = 180.0;
+        targetHeading = fmodf(baseHeading + 180.0f, 360.0f);
     }
 }
 

@@ -5,6 +5,7 @@ Sensors::Sensors() {
     middleDistance = 0.0;
     rightDistance = 0.0;
     lastUpdate = 0;
+    nextSensor = 0;
     sensorsInitialized = false;
 }
 
@@ -26,7 +27,7 @@ bool Sensors::begin() {
 
     // Første måling
     delay(50); // Kort delay for at stabilisere sensorer
-    update();
+    updateAll();
 
     sensorsInitialized = true;
 
@@ -39,32 +40,43 @@ bool Sensors::begin() {
 }
 
 void Sensors::update() {
-    // Tjek om det er tid til opdatering
+    // En fuld runde fordeles over SENSOR_UPDATE_INTERVAL
     unsigned long currentTime = millis();
-    if (currentTime - lastUpdate < SENSOR_UPDATE_INTERVAL) {
+    if (currentTime - lastUpdate < SENSOR_UPDATE_INTERVAL / 3) {
         return; // Ikke tid endnu
     }
-
-    // Mål alle tre sensorer
-    leftDistance = measureDistance(SENSOR_LEFT_TRIG, SENSOR_LEFT_ECHO);
-    delay(10); // Kort pause mellem målinger
-
-    middleDistance = measureDistance(SENSOR_MIDDLE_TRIG, SENSOR_MIDDLE_ECHO);
-    delay(10);
-
-    rightDistance = measureDistance(SENSOR_RIGHT_TRIG, SENSOR_RIGHT_ECHO);
-
     lastUpdate = currentTime;
 
+    switch (nextSensor) {
+        case 0:
+            leftDistance = measureDistance(SENSOR_LEFT_TRIG, SENSOR_LEFT_ECHO);
+            break;
+        case 1:
+            middleDistance = measureDistance(SENSOR_MIDDLE_TRIG, SENSOR_MIDDLE_ECHO);
+            break;
+        default:
+            rightDistance = measureDistance(SENSOR_RIGHT_TRIG, SENSOR_RIGHT_ECHO);
+            break;
+    }
+    nextSensor = (nextSensor + 1) % 3;
+
     #if DEBUG_SENSORS
-    // Debug output hver 10. opdatering (ca. 1 gang per sekund)
+    // Ca. 1 gang per sekund
     static int updateCount = 0;
-    updateCount++;
-    if (updateCount >= 10) {
+    if (++updateCount >= 30) {
         printValues();
         updateCount = 0;
     }
     #endif
+}
+
+void Sensors::updateAll() {
+    leftDistance = measureDistance(SENSOR_LEFT_TRIG, SENSOR_LEFT_ECHO);
+    delay(10); // Kort pause så ekkoer dør ud
+    middleDistance = measureDistance(SENSOR_MIDDLE_TRIG, SENSOR_MIDDLE_ECHO);
+    delay(10);
+    rightDistance = measureDistance(SENSOR_RIGHT_TRIG, SENSOR_RIGHT_ECHO);
+    lastUpdate = millis();
 }
 
 float Sensors::getLeftDistance() {

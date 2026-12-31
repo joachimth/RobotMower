@@ -10,6 +10,12 @@ Battery::Battery() {
 }
 
 bool Battery::begin() {
+    if (!IS_ADC1_PIN(BATTERY_PIN)) {
+        Serial.printf("[Battery] WARNING: GPIO%d cannot measure voltage - battery monitoring DISABLED\n", BATTERY_PIN);
+        Serial.println("[Battery] Move the wire to GPIO 32-39 and update BATTERY_PIN");
+        return true; // Ikke kritisk - robotten kan køre uden
+    }
+
     // Konfigurer ADC pin
     pinMode(BATTERY_PIN, INPUT);
 
@@ -122,7 +128,7 @@ float Battery::readVoltage() {
 
     for (int i = 0; i < NUM_SAMPLES; i++) {
         sum += analogRead(BATTERY_PIN);
-        delay(10);
+        delayMicroseconds(200);
     }
 
     int avgADC = sum / NUM_SAMPLES;

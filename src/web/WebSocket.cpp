@@ -3,6 +3,11 @@
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
 
+// Kommandoer der udføres af loop() i main.cpp
+extern bool requestManualDrive(int speed);
+extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
+extern void requestGyroCalibration();
+
 WebSocketHandler::WebSocketHandler() {
     ws = nullptr;
     lastBroadcast = 0;
@@ -156,11 +161,9 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
     AwsFrameInfo *info = (AwsFrameInfo*)arg;
 
     if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT) {
-        data[len] = 0; // Null terminate
-
         // Parse JSON command
         StaticJsonDocument<256> doc;
-        DeserializationError error = deserializeJson(doc, (char*)data);
+        DeserializationError error = deserializeJson(doc, (const char*)data, len);
 
         if (error) {
             Logger::error("WebSocket: Failed to parse message");
@@ -189,38 +192,27 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         }
         else if (command == "calibrate") {
             Logger::info("WS: Calibration requested");
-            // Calibration håndteres i main loop
+            requestGyroCalibration();
         }
         // Håndter manuel kontrol kommandoer
         else if (command == "forward" && motorsPtr != nullptr) {
-            if (stateManagerPtr != nullptr) {
-                stateManagerPtr->setState(STATE_MANUAL);
-            }
-            motorsPtr->forward(MOTOR_CRUISE_SPEED);
+            requestManualDrive(MOTOR_CRUISE_SPEED);
             Logger::info("WS: Manual forward");
         }
         else if (command == "backward" && motorsPtr != nullptr) {
-            if (stateManagerPtr != nullptr) {
-                stateManagerPtr->setState(STATE_MANUAL);
-            }
-            motorsPtr->backward(MOTOR_CRUISE_SPEED);
+            requestManualDrive(-MOTOR_CRUISE_SPEED);
             Logger::info("WS: Manual backward");
         }
         else if (command == "left" && motorsPtr != nullptr) {
-            if (stateManagerPtr != nullptr) {
-                stateManagerPtr->setState(STATE_MANUAL);
-            }
-            motorsPtr->turnLeft(MOTOR_TURN_SPEED);
+            requestManualSpeeds(-MOTOR_TURN_SPEED / 2, MOTOR_TURN_SPEED);
             Logger::info("WS: Manual left");
         }
         else if (command == "right" && motorsPtr != nullptr) {
-            if (stateManagerPtr != nullptr) {
-                stateManagerPtr->setState(STATE_MANUAL);
-            }
-            motorsPtr->turnRight(MOTOR_TURN_SPEED);
+            requestManualSpeeds(MOTOR_TURN_SPEED, -MOTOR_TURN_SPEED / 2);
             Logger::info("WS: Manual right");
         }
         else if (command == "manualStop" && motorsPtr != nullptr) {
+            requestManualDrive(0);
             motorsPtr->stop();
             Logger::info("WS: Manual stop");
         }

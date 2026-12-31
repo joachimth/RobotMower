@@ -48,12 +48,19 @@
 #define CUTTING_RELAY       23     // Relay til klippermotor
 
 // Batteri Monitoring Pin
-#define BATTERY_PIN         19     // ADC pin til batteri spændingsmåling (ADC2_CH8)
+// ADVARSEL: GPIO 19 har INGEN ADC på ESP32 - batterimåling er derfor slået fra
+// indtil ledningen flyttes til en ADC1 pin (GPIO 32-39). Se PINOUT.md.
+#define BATTERY_PIN         19     // Skal være en ADC1 pin for at virke
 
 // Perimeter Wire Receiver Pin (LM386 output)
 // Coil (100-150mH) -> LM386 forstærker -> GPIO pin
 // LM386 modul: Bypass C3 for 0-3.3V output (ikke -5V til +5V)
-#define PERIMETER_SIGNAL_PIN  0    // ADC pin til perimeter signal (GPIO0/ADC2_CH1)
+// ADVARSEL: GPIO 0 er ADC2, som ikke kan læses mens WiFi er aktivt. Modtageren
+// slås derfor fra ved opstart indtil den flyttes til en ADC1 pin (GPIO 32-39).
+#define PERIMETER_SIGNAL_PIN  0    // Skal være en ADC1 pin for at virke
+
+// Kun ADC1 (GPIO 32-39) kan bruges til analoge målinger sammen med WiFi
+#define IS_ADC1_PIN(pin)    ((pin) >= 32 && (pin) <= 39)
 
 // Display - IKKE I BRUG (ESP32-WROOM-32U har ikke indbygget display)
 // Display funktionalitet er deaktiveret i denne version
@@ -73,12 +80,12 @@
 #define OBSTACLE_THRESHOLD          30     // Forhindring tærskel (cm)
 #define OBSTACLE_CRITICAL           15     // Kritisk forhindring afstand (cm)
 #define OBSTACLE_CRITICAL_DISTANCE  15     // Alias for konsistens
-#define SENSOR_UPDATE_INTERVAL      100    // Sensor opdaterings interval (ms)
-#define SENSOR_TIMEOUT              30000  // Sensor timeout (microsekunder)
+#define SENSOR_UPDATE_INTERVAL      100    // Interval for en fuld runde af alle 3 sensorer (ms)
+#define SENSOR_TIMEOUT              15000  // Sensor timeout (microsekunder) - 200 cm tager ca. 12000
 
 // IMU kalibrering
 #define IMU_CALIBRATION_SAMPLES     100    // Antal samples til kalibrering
-#define IMU_UPDATE_INTERVAL         50     // IMU opdaterings interval (ms)
+#define IMU_UPDATE_INTERVAL         20     // IMU opdaterings interval (ms)
 #define HEADING_TOLERANCE           5.0    // Acceptabel heading afvigelse (grader)
 
 // ============================================================================
@@ -98,9 +105,11 @@
 #define MOTOR_PWM_RESOLUTION        8      // PWM opløsning (bits)
 
 // PID konstanter for lige kørsel
-#define MOTOR_KP                    2.0    // Proportional gain
-#define MOTOR_KI                    0.1    // Integral gain
-#define MOTOR_KD                    0.5    // Derivative gain
+#define MOTOR_KP                    2.0    // PWM pr. grad fejl
+#define MOTOR_KI                    0.5    // PWM pr. grad pr. sekund (udligner uens motorer)
+#define MOTOR_KD                    0.1    // PWM pr. grad/sekund
+#define MOTOR_PID_INTERVAL          50     // Tid mellem kurskorrektioner (ms)
+#define MOTOR_PID_I_MAX             40.0   // Maksimalt integral bidrag (PWM)
 
 // Strømovervågning (BTS7960)
 #define MOTOR_CURRENT_MAX           43.0   // Maksimal strøm pr. driver (A)
@@ -126,6 +135,9 @@
 #define MIN_TURNING_RADIUS          50     // Minimum drejnings radius (cm)
 
 // Path planning
+#define ESTIMATED_CRUISE_SPEED      20.0   // Anslået fart ved MOTOR_CRUISE_SPEED (cm/s) - mål og justér
+#define ESTIMATED_SLOW_SPEED        15.0   // Anslået fart ved MOTOR_SLOW_SPEED (cm/s) - mål og justér
+#define TURN_TIMEOUT                20000  // Maks tid for en vending (ms)
 #define PATH_UPDATE_INTERVAL        200    // Path planner opdaterings interval (ms)
 #define MAX_ROWS                    50     // Maksimalt antal rækker i mønster
 
@@ -255,7 +267,7 @@
 // Perimeter sender API (separat ESP32)
 #define PERIMETER_SENDER_IP         "192.168.1.100"  // IP adresse på perimeter sender
 #define PERIMETER_SENDER_PORT       80               // HTTP port på sender
-#define PERIMETER_API_TIMEOUT       5000             // API timeout (ms)
+#define PERIMETER_API_TIMEOUT       1000             // API timeout (ms)
 
 // Signal detektion
 #define PERIMETER_SIGNAL_THRESHOLD  50      // Minimum signal for detektion

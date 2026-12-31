@@ -1,5 +1,18 @@
 # 📌 Pin Forbindelser Diagram
 
+> **⚠️ To ledninger skal flyttes før de virker**
+>
+> | Signal | Nu | Problem |
+> |---|---|---|
+> | Batterimåling | GPIO 19 | Har ingen ADC på ESP32 |
+> | Perimeter modtager | GPIO 0 | ADC2 kan ikke læses mens WiFi kører |
+>
+> Begge skal på en ADC1 pin (GPIO 32-39), men de er alle optaget. Forslag: saml
+> R_IS og L_IS på hver motordriver til én ledning (GPIO 34 for venstre, GPIO 36
+> for højre). Så bliver GPIO 35 og 39 ledige til batteri og perimeter. Koden i
+> `Motors::updateCurrentReadings()` skal tilpasses samtidig. Indtil da slår
+> firmwaren de to målinger fra ved opstart.
+
 Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin Version**
 
 ## 🎯 Quick Reference Table
@@ -35,7 +48,7 @@ Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin
 | **Klippermotor** |
 | Relay Control | IN | GPIO 23 | - | Digital Out | HIGH = ON |
 | **Batteri Monitor** |
-| Voltage Sense | ADC | GPIO 19 | ADC2_CH8 | Analog In | Med voltage divider |
+| Voltage Sense | ADC | GPIO 19 | ingen ⚠️ | - | Skal flyttes til ADC1 |
 | **Status LED (optional)** |
 | LED Output | LED | - | - | - | GPIO 18 bruges til motor enable |
 
@@ -167,7 +180,7 @@ GND              →    GND
 
 **⚠️ VIGTIGT**:
 - HC-SR04 sensorer kræver typisk 5V på VCC
-- ECHO pin output er 5V - ESP32 GPIO er 5V tolerant
+- ECHO pin output er 5V - ESP32 GPIO er **IKKE** 5V tolerant! Brug en spændingsdeler (f.eks. 1kΩ/2kΩ) på hver ECHO ledning
 - TRIG pin kræver 10µs puls for at starte måling
 - Sensorer er grupperet på tilstødende pins for nem ledningsføring
 
@@ -223,7 +236,7 @@ Klippermotor -   →    Batteri - (GND)
 ```
 Batteri + (12V fra 3S LiPo)
      │
-     ├─── [R1: 10kΩ] ───┬─── GPIO 19 (ADC2_CH8)
+     ├─── [R1: 10kΩ] ───┬─── GPIO 19 (⚠️ skal flyttes til ADC1)
      │                  │
                    [R2: 2.2kΩ]
                         │
@@ -251,7 +264,7 @@ float batteryVoltage = adcVoltage * 5.545;  // eller 5.55 for afrunding
 - BRUG voltage divider for at beskytte ESP32 ADC pin!
 - Max ADC input: 3.3V
 - Max batteri spænding: ~18V med denne divider giver 3.25V på ADC
-- GPIO 19 er ADC2_CH8 - undgå at bruge samtidig med WiFi hvis muligt
+- GPIO 19 har ingen ADC - ledningen skal flyttes til GPIO 32-39 (se øverst)
 
 ---
 

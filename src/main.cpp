@@ -101,7 +101,7 @@ WebAPI webAPI;
 WebSocketHandler webSocket;
 
 // Timers
-Timer sensorUpdateTimer(SENSOR_UPDATE_INTERVAL, true);
+Timer sensorUpdateTimer(SENSOR_UPDATE_INTERVAL / 3, true); // Én sensor ad gangen
 Timer imuUpdateTimer(IMU_UPDATE_INTERVAL, true);
 Timer displayUpdateTimer(DISPLAY_UPDATE_INTERVAL, true);
 Timer batteryCheckTimer(BATTERY_CHECK_INTERVAL, true);
@@ -122,6 +122,23 @@ enum CalibrationType {
 
 // Kalibrerings state
 volatile CalibrationType pendingCalibration = CAL_NONE;
+
+// true i første gennemløb efter et state skift
+bool stateJustEntered = false;
+
+// Den state der blev håndteret i forrige gennemløb
+RobotState lastHandledState = STATE_IDLE;
+
+// Manuel kommando. Skrives af web task'en og udføres af loop(), så kun loop()
+// starter motorerne og kan holde kursen under kørslen.
+struct ManualCommand {
+    int left;
+    int right;
+    bool holdHeading;   // Kør lige med kursstyring (left bruges som hastighed)
+    uint32_t sequence;  // Tæller op for hver ny kommando
+};
+ManualCommand manualCommand = {0, 0, false, 0};
+portMUX_TYPE manualCommandMux = portMUX_INITIALIZER_UNLOCKED;
 
 // ============================================================================
 // FORWARD DECLARATIONS
@@ -145,6 +162,8 @@ void updateBattery();
 void updateWebStatus();
 void updateMotorCurrent();
 void checkSafetyConditions();
+bool waitInState(unsigned long durationMs);
+bool backUp(int distanceCm);
 #if ENABLE_PERIMETER
 void updatePerimeter();
 void handlePerimeterBoundary();
@@ -243,7 +262,10 @@ void loop() {
     }
 
     if (perimeterSenderTimer.isExpired()) {
-        perimeterClient.updateStatus();
+        // HTTP kaldet blokerer loop(), så spørg kun når robotten holder stille
+        if (!stateManager.isActive() && !motors.isMoving()) {
+            perimeterClient.updateStatus();
+        }
         perimeterSenderTimer.reset();
     }
     #endif
@@ -296,6 +318,12 @@ void initializeHardware() {
     if (!imu.begin()) {
         Logger::warning("Failed to initialize IMU - continuing without");
         // Not critical, continue
+    } else {
+        // Uden kalibrering driver gyroen, og robotten kører i en bue
+        Logger::info("Calibrating gyro - keep robot still!");
+        if (!imu.calibrateGyro()) {
+            Logger::warning("Gyro calibration failed - run it again from the web interface");
+        }
     }
     #endif
 
@@ -330,7 +358,7 @@ void initializeHardware() {
 
     Logger::info("Initializing perimeter wire client...");
     if (!perimeterClient.begin()) {
-        Logger::warning("Failed to connect to Perimeter Sender - will retry");
+        Logger::warning("Failed to initialize Perimeter Client");
     }
     #endif
 
@@ -435,7 +463,19 @@ void initializeWeb() {
 // ============================================================================
 
 void runStateMachine() {
+    static uint32_t handledChangeCount = 0;
+
+    uint32_t changeCount = stateManager.getChangeCount();
     RobotState currentState = stateManager.getState();
+    stateJustEntered = (changeCount != handledChangeCount);
+    handledChangeCount = changeCount;
+
+    // Uden retning kan robotten hverken køre lige eller dreje korrekt
+    if (stateManager.isActive() && !imu.isHealthy()) {
+        Logger::error("No data from IMU - stopping. Check the I2C connection");
+        stateManager.setState(STATE_IDLE);
+        currentState = STATE_IDLE;
+    }
 
     switch (currentState) {
         case STATE_IDLE:
@@ -479,6 +519,44 @@ void runStateMachine() {
         default:
             break;
     }
+
+    lastHandledState = currentState;
+}
+
+/**
+ * Vent mens motorerne kører, uden at miste retningen (IMU opdateres løbende).
+ * @return false hvis state blev skiftet undervejs, f.eks. af Stop knappen.
+ *         Motorerne er da stoppet, og kalderen skal returnere uden at skifte state.
+ */
+bool waitInState(unsigned long durationMs) {
+    RobotState startState = stateManager.getState();
+    unsigned long startTime = millis();
+
+    while (millis() - startTime < durationMs) {
+        if (imuUpdateTimer.isExpired()) {
+            updateIMU();
+            imuUpdateTimer.reset();
+        }
+        if (stateManager.getState() != startState) {
+            movement.stop();
+            return false;
+        }
+        delay(2);
+    }
+
+    return stateManager.getState() == startState;
+}
+
+/**
+ * Bak en cirka-afstand. Returnerer false hvis bevægelsen blev afbrudt.
+ */
+bool backUp(int distanceCm) {
+    const float BACKUP_SPEED_CM_PER_SEC = 15.0; // Anslået ved MOTOR_BACKUP_SPEED
+
+    motors.backward(MOTOR_BACKUP_SPEED);
+    bool completed = waitInState((unsigned long)(distanceCm / BACKUP_SPEED_CM_PER_SEC * 1000));
+    movement.stop();
+    return completed;
 }
 
 void handleIdleState() {
@@ -488,9 +566,61 @@ void handleIdleState() {
 }
 
 void handleManualState() {
-    // Manuel kontrol - state machine gør ingenting
-    // Motorerne styres direkte via API kommandoer
-    // Ingen automatisk stop eller overskriv af kommandoer
+    static uint32_t handledSequence = 0;
+    static int heldDirection = 0; // 1 = frem, -1 = tilbage, 0 = ingen kursstyring
+
+    portENTER_CRITICAL(&manualCommandMux);
+    ManualCommand command = manualCommand;
+    portEXIT_CRITICAL(&manualCommandMux);
+
+    if (stateJustEntered) {
+        heldDirection = 0;
+    }
+
+    if (command.holdHeading) {
+        // Lås kursen når kørslen starter, og hold den mens der køres
+        int direction = (command.left >= 0) ? 1 : -1;
+        if (direction != heldDirection) {
+            movement.holdCurrentHeading();
+            heldDirection = direction;
+        }
+        movement.driveStraight(command.left);
+    } else if (command.sequence != handledSequence) {
+        movement.stop();
+        motors.setSpeed(command.left, command.right);
+        heldDirection = 0;
+    }
+
+    handledSequence = command.sequence;
+}
+
+// Gemmer en manuel kommando til loop(). Afvises i fejltilstand.
+static bool queueManualCommand(int left, int right, bool holdHeading) {
+    if (stateManager.hasError()) {
+        Logger::warning("Manual control rejected - robot in ERROR state, restart required");
+        return false;
+    }
+
+    portENTER_CRITICAL(&manualCommandMux);
+    manualCommand.left = left;
+    manualCommand.right = right;
+    manualCommand.holdHeading = holdHeading;
+    manualCommand.sequence++;
+    portEXIT_CRITICAL(&manualCommandMux);
+
+    stateManager.setState(STATE_MANUAL);
+    return true;
+}
+
+// Kør lige med kursstyring, negativ hastighed = baglæns (kaldes fra web)
+bool requestManualDrive(int speed) {
+    return speed == 0 ? queueManualCommand(0, 0, false)
+                      : queueManualCommand(speed, speed, true);
+}
+
+// Sæt hver motor direkte uden kursstyring (kaldes fra web)
+bool requestManualSpeeds(int leftSpeed, int rightSpeed) {
+    return queueManualCommand(leftSpeed, rightSpeed, false);
 }
 
 void handleCalibratingState() {
@@ -499,6 +629,10 @@ void handleCalibratingState() {
     static CalibrationType currentCalType = CAL_NONE;
 
     if (!calibrationStarted) {
+        // Kalibreringen blokerer loop(), så alt skal stå stille først
+        motors.stop();
+        cuttingMech.stop();
+
         // Bestem kalibrerings type
         currentCalType = pendingCalibration;
         if (currentCalType == CAL_NONE) {
@@ -509,8 +643,11 @@ void handleCalibratingState() {
 
         if (currentCalType == CAL_GYRO) {
             Logger::info("Starting gyro calibration - keep robot still!");
-            imu.calibrateGyro();
-            Logger::info("Gyro calibration complete");
+            if (imu.calibrateGyro()) {
+                Logger::info("Gyro calibration complete");
+            } else {
+                Logger::error("Gyro calibration failed - robot must stand still");
+            }
             stateManager.setState(STATE_IDLE);
             calibrationStarted = false;
         }
@@ -548,6 +685,15 @@ void requestGyroCalibration() {
 }
 
 void handleMowingState() {
+    // Nyt mønster når klipning startes (men ikke efter drejning eller undvigelse).
+    // Rækkerne lægges langs den retning robotten peger ved start.
+    if (stateJustEntered && (lastHandledState == STATE_IDLE ||
+                             lastHandledState == STATE_MANUAL ||
+                             lastHandledState == STATE_CALIBRATING)) {
+        pathPlanner.startNewPattern(imu.getHeading());
+        movement.stop();
+    }
+
     // Opdater path planner
     pathPlanner.update();
 
@@ -590,28 +736,60 @@ void handleMowingState() {
 }
 
 void handleTurningState() {
-    // Stop klippermotor under drejning
-    cuttingMech.stop();
+    // Skift til næste række: drej 90 grader, kør én rækkebredde, drej 90 grader
+    enum TurnPhase { TURN_OUT, SHIFT_ROW, TURN_IN };
+    static TurnPhase phase = TURN_OUT;
+    static float sideHeading = 0;
+    static unsigned long shiftStartTime = 0;
 
-    // Hent target heading fra path planner
-    float targetHeading = pathPlanner.getTargetHeading();
+    if (stateJustEntered) {
+        cuttingMech.stop();
+        phase = TURN_OUT;
+        float turn = (pathPlanner.getTurnDirection() == RIGHT) ? TURN_ANGLE : -TURN_ANGLE;
+        sideHeading = MowerMath::normalizeAngle(pathPlanner.getTargetHeading() + turn);
+    }
 
-    // Drej til target heading
-    bool turnComplete = movement.turnToHeading(targetHeading);
+    if (stateManager.getTimeInState() > TURN_TIMEOUT) {
+        stateManager.handleError("Turn timeout - robot stuck?");
+        return;
+    }
 
-    if (turnComplete) {
-        // Drejning færdig
-        pathPlanner.completeTurn();
-        pathPlanner.nextRow();
+    switch (phase) {
+        case TURN_OUT:
+            if (movement.turnToHeading(sideHeading)) {
+                movement.setTargetHeading(sideHeading);
+                shiftStartTime = millis();
+                phase = SHIFT_ROW;
+            }
+            break;
 
-        // Tjek om mønster er færdigt
-        if (pathPlanner.isPatternComplete()) {
-            Logger::info("Mowing pattern complete!");
-            stateManager.setState(STATE_IDLE);
-        } else {
-            // Fortsæt klipning
-            stateManager.setState(STATE_MOWING);
+        case SHIFT_ROW: {
+            unsigned long shiftTime = pathPlanner.getRowWidth() / ESTIMATED_SLOW_SPEED * 1000;
+            obstacleAvoid.update(&sensors);
+
+            if (millis() - shiftStartTime < shiftTime && !obstacleAvoid.hasObstacle()) {
+                movement.driveStraight(MOTOR_SLOW_SPEED);
+                break;
+            }
+
+            movement.stop();
+            pathPlanner.completeTurn();
+            pathPlanner.nextRow(); // Vender target heading 180 grader
+
+            if (pathPlanner.isPatternComplete()) {
+                Logger::info("Mowing pattern complete!");
+                stateManager.setState(STATE_IDLE);
+            } else {
+                phase = TURN_IN;
+            }
+            break;
         }
+
+        case TURN_IN:
+            if (movement.turnToHeading(pathPlanner.getTargetHeading())) {
+                stateManager.setState(STATE_MOWING);
+            }
+            break;
     }
 }
 
@@ -619,55 +797,52 @@ void handleAvoidingState() {
     // Stop klippermotor
     cuttingMech.stop();
 
-    // Hent undgåelses retning
-    AvoidanceDirection avoidDir = obstacleAvoid.getAvoidanceDirection();
+    int backupDistance = BACKUP_DISTANCE;
+    Direction turnDirection = RIGHT;
+    unsigned long turnTime = 1000;
 
-    static bool avoidanceComplete = false;
+    switch (obstacleAvoid.getAvoidanceDirection()) {
+        case AVOID_LEFT:
+            Logger::info("Avoiding - turning left");
+            turnDirection = LEFT;
+            break;
 
-    if (!avoidanceComplete) {
-        // Eksekvér undgåelses manøvre
-        switch (avoidDir) {
-            case AVOID_LEFT:
-                Logger::info("Avoiding - turning left");
-                movement.backUp(BACKUP_DISTANCE);
-                delay(500);
-                movement.turnInPlace(LEFT, MOTOR_TURN_SPEED);
-                delay(1000);
-                break;
+        case AVOID_RIGHT:
+            Logger::info("Avoiding - turning right");
+            break;
 
-            case AVOID_RIGHT:
-                Logger::info("Avoiding - turning right");
-                movement.backUp(BACKUP_DISTANCE);
-                delay(500);
-                movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-                delay(1000);
-                break;
-
-            case AVOID_BACK:
-                Logger::info("Avoiding - backing up");
-                movement.backUp(BACKUP_DISTANCE * 2);
-                delay(500);
-                movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-                delay(1500);
-                break;
-        }
-
-        movement.stop();
-        avoidanceComplete = true;
+        case AVOID_BACK:
+            Logger::info("Avoiding - backing up");
+            backupDistance = BACKUP_DISTANCE * 2;
+            turnTime = 1500;
+            break;
     }
 
-    // Tjek om vejen er fri
-    sensors.update();
+    if (!backUp(backupDistance)) {
+        return; // Afbrudt
+    }
+
+    movement.turnInPlace(turnDirection, MOTOR_TURN_SPEED);
+    if (!waitInState(turnTime)) {
+        return; // Afbrudt
+    }
+    movement.stop();
+
+    // Tjek om vejen er fri. Hvis ikke, prøves igen i næste loop.
+    sensors.updateAll();
     obstacleAvoid.update(&sensors);
 
-    if (!obstacleAvoid.hasObstacle()) {
-        // Vejen er fri - fortsæt klipning
-        avoidanceComplete = false;
+    if (!obstacleAvoid.hasObstacle() && stateManager.getState() == STATE_AVOIDING) {
         stateManager.setState(STATE_MOWING);
     }
 }
 
 void handleErrorState() {
+    // Kun ved indgang, ellers fyldes loggen i hvert loop
+    if (!stateJustEntered) {
+        return;
+    }
+
     // Stop alt
     motors.emergencyStop();
     cuttingMech.emergencyStop();
@@ -736,8 +911,16 @@ void updateBattery() {
         Logger::error("Critical battery level!");
         stateManager.handleError("Critical battery");
     } else if (battery.isLow() && stateManager.isActive()) {
-        Logger::warning("Low battery - returning to base");
-        stateManager.setState(STATE_RETURNING);
+        #if ENABLE_PERIMETER
+        if (perimeterReceiver.hasSignal()) {
+            Logger::warning("Low battery - returning to base");
+            stateManager.setState(STATE_RETURNING);
+            return;
+        }
+        #endif
+        // Uden perimeter signal er der intet at følge hjem
+        Logger::warning("Low battery - stopping");
+        stateManager.setState(STATE_IDLE);
     }
 }
 
@@ -762,7 +945,9 @@ void updateMotorCurrent() {
     motors.updateCurrentReadings();
 
     // Tjek for strøm advarsel
-    if (motors.isCurrentWarning() && stateManager.isActive()) {
+    static unsigned long lastWarning = 0;
+    if (motors.isCurrentWarning() && stateManager.isActive() && millis() - lastWarning >= 5000) {
+        lastWarning = millis();
         Logger::warning("Motor current warning! Left: " +
                        String(motors.getLeftCurrent(), 2) + "A, Right: " +
                        String(motors.getRightCurrent(), 2) + "A");
@@ -788,7 +973,9 @@ void checkSafetyConditions() {
 
     // 3. Kritisk forhindring direkte foran
     obstacleAvoid.update(&sensors);
-    if (obstacleAvoid.isCriticalObstacle() && stateManager.isActive()) {
+    // Kun ved fremadkørsel - ellers blokeres den drejning der skal føre os væk
+    bool drivingForward = motors.getLeftSpeed() > 0 && motors.getRightSpeed() > 0;
+    if (obstacleAvoid.isCriticalObstacle() && drivingForward && stateManager.isActive()) {
         motors.stop();
         Logger::warning("Critical obstacle - stopped");
     }
@@ -837,8 +1024,9 @@ void handlePerimeterBoundary() {
 
     // Bak væk fra grænsen
     Logger::info("Backing up from perimeter...");
-    movement.backUp(PERIMETER_BACKUP_DISTANCE);
-    delay(500);
+    if (!backUp(PERIMETER_BACKUP_DISTANCE)) {
+        return; // Afbrudt
+    }
 
     // Tjek om vi er i et aktivt klipningsmønster
     if (stateManager.getState() == STATE_MOWING && !pathPlanner.isPatternComplete()) {
@@ -873,7 +1061,9 @@ void handlePerimeterBoundary() {
     }
 
     // Drej i ca. 135 grader
-    delay(1500);
+    if (!waitInState(1500)) {
+        return; // Afbrudt
+    }
     movement.stop();
 
     // Vent til vi er sikkert inden for perimeteren
@@ -883,7 +1073,9 @@ void handlePerimeterBoundary() {
         if (perimeterReceiver.isInside()) {
             break;
         }
-        delay(50);
+        if (!waitInState(50)) {
+            return; // Afbrudt
+        }
     }
 
     // Fortsæt klipning
@@ -895,13 +1087,9 @@ void handlePerimeterBoundary() {
 // ============================================================================
 
 void handleReturningState() {
-    static bool initialized = false;
-    static unsigned long lastUpdate = 0;
-
-    if (!initialized) {
+    if (stateJustEntered) {
         Logger::info("Starting return to base sequence");
         cuttingMech.stop();
-        initialized = true;
     }
 
     // Opdater perimeter ved hver iteration
@@ -910,7 +1098,6 @@ void handleReturningState() {
     // Tjek om vi har mistet signalet
     if (!perimeterReceiver.hasSignal()) {
         Logger::warning("Lost perimeter signal during return!");
-        initialized = false;
         stateManager.searchForSignal();
         return;
     }
@@ -921,11 +1108,6 @@ void handleReturningState() {
     // TODO: Tjek om vi er nået frem til ladestationen
     // Dette kræver en sensor eller et stærkere signal ved stationen
     // For nu kører vi bare indtil brugeren stopper
-
-    // Reset initialized når vi forlader staten
-    if (stateManager.getState() != STATE_RETURNING) {
-        initialized = false;
-    }
 }
 
 void followPerimeterWire() {
@@ -933,7 +1115,6 @@ void followPerimeterWire() {
     // Kør fremad og juster retning baseret på signalstyrke
 
     PerimeterState state = perimeterReceiver.getState();
-    PerimeterDirection dir = perimeterReceiver.getDirection();
     int signalStrength = perimeterReceiver.getSignalStrength();
 
     // Målsætning: Hold kablet til venstre, kør langs det
@@ -943,11 +1124,11 @@ void followPerimeterWire() {
     if (state == PERIMETER_OUTSIDE) {
         // Vi er udenfor - drej til venstre for at komme ind igen
         movement.turnInPlace(LEFT, MOTOR_SLOW_SPEED);
-        delay(200);
+        waitInState(200);
     } else if (state == PERIMETER_ON_WIRE) {
         // Vi er på kablet - drej lidt til højre
         movement.turnInPlace(RIGHT, MOTOR_SLOW_SPEED);
-        delay(100);
+        waitInState(100);
     } else if (state == PERIMETER_INSIDE) {
         // Vi er inden for - juster baseret på signalstyrke
         if (signalStrength > TARGET_STRENGTH + TOLERANCE) {
@@ -972,18 +1153,9 @@ void followPerimeterWire() {
 // ============================================================================
 
 void handleSearchingSignalState() {
-    static bool initialized = false;
-    static int searchPhase = 0;
-    static unsigned long phaseStartTime = 0;
-    static int spiralRadius = 0;
-
-    if (!initialized) {
+    if (stateJustEntered) {
         Logger::info("Starting perimeter signal search");
         cuttingMech.stop();
-        searchPhase = 0;
-        spiralRadius = 0;
-        phaseStartTime = millis();
-        initialized = true;
     }
 
     // Opdater perimeter
@@ -992,7 +1164,6 @@ void handleSearchingSignalState() {
     // Tjek om vi har fundet signalet
     if (perimeterReceiver.hasSignal()) {
         Logger::info("Perimeter signal found!");
-        initialized = false;
 
         // Gå tilbage til forrige state eller idle
         RobotState prevState = stateManager.getPreviousState();
@@ -1010,16 +1181,9 @@ void handleSearchingSignalState() {
     searchForPerimeterSignal();
 
     // Timeout efter 2 minutter
-    if (millis() - phaseStartTime > 120000) {
+    if (stateManager.getState() == STATE_SEARCHING_SIGNAL && stateManager.getTimeInState() > 120000) {
         Logger::error("Signal search timeout - could not find perimeter!");
-        initialized = false;
         stateManager.handleError("Perimeter signal lost");
-        return;
-    }
-
-    // Reset når vi forlader staten
-    if (stateManager.getState() != STATE_SEARCHING_SIGNAL) {
-        initialized = false;
     }
 }
 
@@ -1029,7 +1193,10 @@ void searchForPerimeterSignal() {
 
     static int searchStep = 0;
     static unsigned long stepStartTime = 0;
-    static float currentHeading = 0;
+
+    if (stateJustEntered) {
+        searchStep = 0;
+    }
 
     unsigned long now = millis();
 
@@ -1043,12 +1210,17 @@ void searchForPerimeterSignal() {
         int turnTime = 300;
 
         // Kør fremad
+        movement.holdCurrentHeading();
         movement.driveStraight(MOTOR_SLOW_SPEED);
-        delay(min(forwardTime, 2000));
+        if (!waitInState(min(forwardTime, 2000))) {
+            return; // Afbrudt
+        }
 
         // Drej til højre (med uret spiral)
         movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-        delay(turnTime);
+        if (!waitInState(turnTime)) {
+            return; // Afbrudt
+        }
 
         movement.stop();
 

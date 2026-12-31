@@ -26,8 +26,9 @@ public:
 
     /**
      * Starter nyt klipningsmønster
+     * @param startHeading Robottens retning ved start. Rækkerne lægges langs den.
      */
-    void startNewPattern();
+    void startNewPattern(float startHeading);
 
     /**
      * Går til næste række i mønsteret
@@ -63,6 +64,11 @@ public:
      * @param width Bredde mellem rækker i cm
      */
     void setRowWidth(float width);
+
+    /**
+     * Hent afstand mellem rækker i cm
+     */
+    float getRowWidth() const { return rowWidth; }
 
     /**
      * Hent nuværende række nummer
@@ -129,6 +135,7 @@ private:
     float rowWidth;           // Afstand mellem rækker (cm)
     int currentRow;           // Nuværende række nummer
     int totalRows;            // Total antal rækker
+    float baseHeading;        // Retning for første række
     float targetHeading;      // Target heading for nuværende række
 
     // Drejnings håndtering

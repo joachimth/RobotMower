@@ -136,6 +136,11 @@ public:
      */
     unsigned long getTimeInState();
 
+    /**
+     * Hent antal state skift (ændres hver gang en ny state startes)
+     */
+    uint32_t getChangeCount() const { return changeCount; }
+
 private:
     /**
      * Kaldes når state ændres
@@ -161,6 +166,7 @@ private:
 
     // Timing
     unsigned long stateStartTime;
+    volatile uint32_t changeCount;
 
     // Fejl info
     String lastError;
