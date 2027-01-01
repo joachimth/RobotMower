@@ -53,7 +53,21 @@ bool PerimeterWebServer::begin(SignalGenerator* signalGen) {
 }
 
 void PerimeterWebServer::update() {
-    // AsyncWebServer håndterer requests automatisk
+    // Efter et strømsvigt starter routeren ofte langsommere end senderen. Prøv
+    // igen når ingen bruger AP'et, så robotten kan finde senderen.
+    #ifdef WIFI_SSID
+    if (!_apMode) {
+        return;
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+        WiFi.softAPdisconnect(true);
+        _apMode = false;
+        Serial.printf("[WebServer] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+    } else if (millis() - _lastWiFiAttempt >= WIFI_RETRY_INTERVAL && WiFi.softAPgetStationNum() == 0) {
+        _lastWiFiAttempt = millis();
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    }
+    #endif
 }
 
 String PerimeterWebServer::getIPAddress() const {
@@ -97,7 +111,8 @@ bool PerimeterWebServer::connectWiFi() {
 void PerimeterWebServer::startAP() {
     Serial.printf("[WebServer] Starting AP: %s\n", AP_SSID);
 
-    WiFi.mode(WIFI_AP);
+    WiFi.mode(WIFI_AP_STA);
+    _lastWiFiAttempt = millis();
     WiFi.softAP(AP_SSID, AP_PASSWORD);
 
     Serial.printf("[WebServer] AP started. IP: %s\n", WiFi.softAPIP().toString().c_str());
@@ -280,9 +295,9 @@ void PerimeterWebServer::handleRoot(AsyncWebServerRequest* request) {
             fetch('/api/status')
                 .then(r => r.json())
                 .then(data => {
-                    document.getElementById('state').textContent = data.state;
+                    document.getElementById('state').textContent = data.wire_ok ? data.state : 'KABELBRUD?';
                     document.getElementById('state').className = 'status-value status-' + data.state.toLowerCase();
-                    document.getElementById('current').textContent = data.current_mA.toFixed(0);
+                    document.getElementById('current').textContent = data.current_sensor ? data.current_mA.toFixed(0) : '?';
                     document.getElementById('runtime').textContent = formatTime(data.runtime_ms);
                     document.getElementById('cycles').textContent = data.cycles;
                     document.getElementById('ip').textContent = data.ip;
@@ -407,6 +422,8 @@ String PerimeterWebServer::createStatusJSON() {
     doc["state"] = _signalGen ? _signalGen->getStateString() : "UNKNOWN";
     doc["running"] = _signalGen ? _signalGen->isRunning() : false;
     doc["current_mA"] = _signalGen ? _signalGen->getCurrentMA() : 0;
+    doc["current_sensor"] = _signalGen ? _signalGen->hasCurrentSensor() : false;
+    doc["wire_ok"] = _signalGen ? _signalGen->isWireOk() : false;
     doc["runtime_ms"] = _signalGen ? _signalGen->getRuntime() : 0;
     doc["cycles"] = _signalGen ? _signalGen->getCycleCount() : 0;
     doc["overcurrent"] = _signalGen ? _signalGen->isOvercurrent() : false;

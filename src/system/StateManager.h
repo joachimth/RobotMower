@@ -16,7 +16,6 @@ enum RobotState {
     STATE_TURNING,          // Drejer
     STATE_AVOIDING,         // Undgår forhindring
     STATE_RETURNING,        // Vender tilbage til base (følger perimeter)
-    STATE_SEARCHING_SIGNAL, // Søger efter perimeter signal
     STATE_CHARGING,         // Lader batteri
     STATE_ERROR             // Fejltilstand
 };
@@ -109,11 +108,6 @@ public:
      * Starter return til base (følger perimeter)
      */
     void returnToBase();
-
-    /**
-     * Starter signal søgning
-     */
-    void searchForSignal();
 
     /**
      * Håndterer fejl

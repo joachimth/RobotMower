@@ -89,7 +89,8 @@ public:
     String getSenderIP() const { return _senderIP; }
 
 private:
-    String _senderIP;
+    String _senderIP;       // IP adresse eller navn.local
+    String _resolvedIP;     // Fundet adresse, tom hvis den skal slås op
     int _senderPort;
     bool _initialized;
     bool _connected;
@@ -121,7 +122,7 @@ private:
     bool parseStatusResponse(const String& json);
 
     /**
-     * Bygger fuld URL fra endpoint
+     * Bygger fuld URL fra endpoint, tom hvis senderen ikke findes
      */
     String buildURL(const char* endpoint);
 };

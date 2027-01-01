@@ -1,17 +1,22 @@
 # 📌 Pin Forbindelser Diagram
 
-> **⚠️ To ledninger skal flyttes før de virker**
+> **⚠️ Fire ledninger skal flyttes, før kabel og batterimåling virker**
 >
-> | Signal | Nu | Problem |
-> |---|---|---|
-> | Batterimåling | GPIO 19 | Har ingen ADC på ESP32 |
-> | Perimeter modtager | GPIO 0 | ADC2 kan ikke læses mens WiFi kører |
+> Sluk for robotten først. Ingen lodning er nødvendig på motordriverne.
 >
-> Begge skal på en ADC1 pin (GPIO 32-39), men de er alle optaget. Forslag: saml
-> R_IS og L_IS på hver motordriver til én ledning (GPIO 34 for venstre, GPIO 36
-> for højre). Så bliver GPIO 35 og 39 ledige til batteri og perimeter. Koden i
-> `Motors::updateCurrentReadings()` skal tilpasses samtidig. Indtil da slår
-> firmwaren de to målinger fra ved opstart.
+> | Trin | Ledning | Fra | Til |
+> |---|---|---|---|
+> | 1 | L_IS, venstre motordriver | GPIO 35 | tages af |
+> | 2 | L_IS, højre motordriver | GPIO 39 (VN) | tages af |
+> | 3 | Perimeter modtager (LM386 OUT) | GPIO 0 | GPIO 35, **gennem spændingsdeler** |
+> | 4 | Batterimåling (midt på 10k/2,2k deleren) | GPIO 19 | GPIO 39 (VN) |
+>
+> Kun GPIO 32-39 kan måle spænding, mens WiFi kører. L_IS måler kun strømmen
+> baglæns, så den kan bedst undværes. Vil du beholde den, kan R_IS og L_IS på
+> samme driver samles på GPIO 34 (venstre) og GPIO 36 (højre).
+>
+> Indtil ledningerne er flyttet, kører robotten som før, blot uden kabel og
+> batterimåling. Firmwaren opdager selv ved opstart, om batteriet er tilsluttet.
 
 Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin Version**
 
@@ -25,14 +30,14 @@ Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin
 | Forward Enable | R_EN | GPIO 25 | ADC2_CH8 | Digital Out | Enable fremad |
 | Reverse Enable | L_EN | GPIO 26 | ADC2_CH9 | Digital Out | Enable baglæns |
 | Forward Current | R_IS | GPIO 34 | ADC1_CH6 | Analog In | Strømsensor fremad (input-only) |
-| Reverse Current | L_IS | GPIO 35 | ADC1_CH7 | Analog In | Strømsensor baglæns (input-only) |
+| Reverse Current | L_IS | - | - | - | Ikke tilsluttet (eller samlet med R_IS) |
 | **Højre Motor (BTS7960)** |
 | Forward PWM | RPWM | GPIO 27 | ADC2_CH7 | PWM | Fremad hastighed |
 | Reverse PWM | LPWM | GPIO 14 | ADC2_CH6 | PWM | Baglæns hastighed |
 | Forward Enable | R_EN | GPIO 18 | - | Digital Out | Enable fremad (flyttet fra GPIO 12) |
 | Reverse Enable | L_EN | GPIO 13 | ADC2_CH4 | Digital Out | Enable baglæns |
 | Forward Current | R_IS | GPIO 36 (VP) | ADC1_CH0 | Analog In | Strømsensor fremad (input-only) |
-| Reverse Current | L_IS | GPIO 39 (VN) | ADC1_CH3 | Analog In | Strømsensor baglæns (input-only) |
+| Reverse Current | L_IS | - | - | - | Ikke tilsluttet (eller samlet med R_IS) |
 | **Venstre Sensor (HC-SR04)** |
 | Trigger | TRIG | GPIO 15 | ADC2_CH3 | Digital Out | 10µs pulse |
 | Echo | ECHO | GPIO 2 | ADC2_CH2 | Digital In | Distance measurement |
@@ -48,7 +53,9 @@ Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin
 | **Klippermotor** |
 | Relay Control | IN | GPIO 23 | - | Digital Out | HIGH = ON |
 | **Batteri Monitor** |
-| Voltage Sense | ADC | GPIO 19 | ingen ⚠️ | - | Skal flyttes til ADC1 |
+| Voltage Sense | ADC | GPIO 39 (VN) | ADC1_CH3 | Analog In | Spændingsdeler 10k/2,2k |
+| **Perimeter Modtager** |
+| LM386 OUT | ADC | GPIO 35 | ADC1_CH7 | Analog In | Spændingsdeler 1k/2k |
 | **Status LED (optional)** |
 | LED Output | LED | - | - | - | GPIO 18 bruges til motor enable |
 
@@ -66,10 +73,10 @@ Pin 1  - GND                         Pin 1  - VIN (5V input)
 Pin 2  - 3V3                         Pin 2  - GND
 Pin 3  - EN (Reset)                  Pin 3  - GPIO23 ────► RELAY
 Pin 4  - GPIO36 (VP) ─────► R_IS    Pin 4  - GPIO22 ────► SCL (IMU)
-Pin 5  - GPIO39 (VN) ─────► L_IS    Pin 5  - GPIO1 (TX)
+Pin 5  - GPIO39 (VN) ─────► Batteri   Pin 5  - GPIO1 (TX)
 Pin 6  - GPIO34 ───────────► R_IS   Pin 6  - GPIO3 (RX)
-Pin 7  - GPIO35 ───────────► L_IS   Pin 7  - GPIO21 ────► SDA (IMU)
-Pin 8  - GPIO32 ───────────► RPWM   Pin 8  - GPIO19 ────► Battery ADC
+Pin 7  - GPIO35 ───────────► Kabel  Pin 7  - GPIO21 ────► SDA (IMU)
+Pin 8  - GPIO32 ───────────► RPWM   Pin 8  - GPIO19 (ledig)
 Pin 9  - GPIO33 ───────────► LPWM   Pin 9  - GPIO18 ────► R_EN (Højre motor)
 Pin 10 - GPIO25 ───────────► R_EN   Pin 10 - GPIO5 ─────► Echo Højre
 Pin 11 - GPIO26 ───────────► L_EN   Pin 11 - GPIO17 ────► Trig Højre
@@ -108,7 +115,7 @@ GPIO 33          →    LPWM                PWM til baglæns kørsel
 GPIO 25          →    R_EN                Enable fremad side
 GPIO 26          →    L_EN                Enable baglæns side
 GPIO 34 (IN)     →    R_IS                Strømsensor fremad (analog)
-GPIO 35 (IN)     →    L_IS                Strømsensor baglæns (analog)
+(ikke tilsluttet) →   L_IS                Strømsensor baglæns
 
 3.3V             →    VCC                 Logic power
 GND              →    GND                 Ground
@@ -126,7 +133,7 @@ GPIO 14          →    LPWM                PWM til baglæns kørsel
 GPIO 18          →    R_EN                Enable fremad side (flyttet fra GPIO 12)
 GPIO 13          →    L_EN                Enable baglæns side
 GPIO 36 (VP,IN)  →    R_IS                Strømsensor fremad (analog)
-GPIO 39 (VN,IN)  →    L_IS                Strømsensor baglæns (analog)
+(ikke tilsluttet) →   L_IS                Strømsensor baglæns
 
 3.3V             →    VCC                 Logic power
 GND              →    GND                 Ground
@@ -236,7 +243,7 @@ Klippermotor -   →    Batteri - (GND)
 ```
 Batteri + (12V fra 3S LiPo)
      │
-     ├─── [R1: 10kΩ] ───┬─── GPIO 19 (⚠️ skal flyttes til ADC1)
+     ├─── [R1: 10kΩ] ───┬─── GPIO 39 (VN)
      │                  │
                    [R2: 2.2kΩ]
                         │
@@ -264,7 +271,26 @@ float batteryVoltage = adcVoltage * 5.545;  // eller 5.55 for afrunding
 - BRUG voltage divider for at beskytte ESP32 ADC pin!
 - Max ADC input: 3.3V
 - Max batteri spænding: ~18V med denne divider giver 3.25V på ADC
-- GPIO 19 har ingen ADC - ledningen skal flyttes til GPIO 32-39 (se øverst)
+- Under 6 V ved opstart regnes batteriet for ikke tilsluttet, og målingen slås fra
+
+---
+
+### Perimeter Modtager (spole + LM386)
+
+```
+Spole (100-150 mH, opret, foran på robotten) → LM386 modul IN
+LM386 VCC        →    5V
+LM386 GND        →    GND
+LM386 OUT        →    [1kΩ] ───┬─── GPIO 35
+                               │
+                             [2kΩ]
+                               │
+                              GND
+```
+
+**⚠️ VIGTIGT**: LM386 på 5V kan give op til 5V ud, og ESP32 tåler kun 3,3V.
+Spændingsdeleren må derfor ikke udelades. Kondensatoren C3 på modulet skal være
+kortsluttet, så udgangen hviler på ca. 2,5V (1,7V på GPIO 35).
 
 ---
 
@@ -303,7 +329,7 @@ LED- (kathode) → GND
                 (18V DC)         (18V DC)    │              │
                                              │              │
               Current Sense (R_IS, L_IS)     │              │
-              → GPIO 34,35,36,39 (ADC)       │              │
+              → GPIO 34,36 (ADC)             │              │
                                              │              │
                     ┌────────────────────────┼──────────────┤
                     │                        │              │
@@ -407,16 +433,14 @@ For at ændre pins, rediger `src/config/Config.h`:
 #define MOTOR_LEFT_LPWM     33     // PWM til baglæns
 #define MOTOR_LEFT_R_EN     25     // Enable fremad
 #define MOTOR_LEFT_L_EN     26     // Enable baglæns
-#define MOTOR_LEFT_R_IS     34     // Strømsensor fremad (ADC)
-#define MOTOR_LEFT_L_IS     35     // Strømsensor baglæns (ADC)
+#define MOTOR_LEFT_IS       34     // Strømsensor fremad (ADC)
 
 // Højre motor driver
 #define MOTOR_RIGHT_RPWM    27     // PWM til fremad
 #define MOTOR_RIGHT_LPWM    14     // PWM til baglæns
 #define MOTOR_RIGHT_R_EN    18     // Enable fremad (flyttet fra GPIO 12)
 #define MOTOR_RIGHT_L_EN    13     // Enable baglæns
-#define MOTOR_RIGHT_R_IS    36     // Strømsensor fremad (ADC)
-#define MOTOR_RIGHT_L_IS    39     // Strømsensor baglæns (ADC)
+#define MOTOR_RIGHT_IS      36     // Strømsensor fremad (ADC)
 
 // Sensorer
 #define SENSOR_LEFT_TRIG    15
@@ -473,7 +497,7 @@ Efter ændring, opdater dine fysiske forbindelser tilsvarende!
 
 **Batteri læser forkert:**
 - Verificér voltage divider (10kΩ og 2.2kΩ)
-- Tjek ADC forbindelse (GPIO 19)
+- Tjek ADC forbindelse (GPIO 39)
 - Test divider output med multimeter
 - Skal være under 3.3V ved max batteri spænding
 
@@ -515,7 +539,7 @@ Efter ændring, opdater dine fysiske forbindelser tilsvarende!
 | **Input-Only** | GPIO 35-39 | GPIO 34-39 |
 | **ADC** | ADC1 kun | ADC1 + ADC2 |
 | **Display Power** | GPIO 36 (Vext) | N/A |
-| **Battery ADC** | GPIO 1 (indbygget divider) | GPIO 19 (ekstern divider) |
+| **Battery ADC** | GPIO 1 (indbygget divider) | GPIO 39 (ekstern divider) |
 
 **Fordele ved ESP32-WROOM-32U:**
 - Billigere

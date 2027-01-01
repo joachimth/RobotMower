@@ -159,7 +159,7 @@ Check at du har alle komponenter fra [HARDWARE.md](HARDWARE.md):
 | R_EN | GPIO 25 | GPIO 18 |
 | L_EN | GPIO 26 | GPIO 13 |
 | R_IS (strøm) | GPIO 34 | GPIO 36 (VP) |
-| L_IS (strøm) | GPIO 35 | GPIO 39 (VN) |
+| L_IS (strøm) | ikke tilsluttet | ikke tilsluttet |
 | VCC | 3.3V | 3.3V |
 | GND | GND | GND |
 | B+ / B- | 5S LiPo + / - | 5S LiPo + / - |
@@ -218,7 +218,7 @@ Batteri + → [R1: 10kΩ] → [Målepunkt] → [R2: 2.2kΩ] → GND
                      ADC1 pin på ESP32
 ```
 
-⚠️ Koden bruger som standard GPIO 19, som ikke kan måle spænding. Batterimåling er derfor slået fra, indtil ledningen flyttes til en ADC1 pin (GPIO 32-39) og `BATTERY_PIN` rettes. Se [PINOUT.md](PINOUT.md).
+Forbind deleren til GPIO 39 (VN). Måler robotten under 6 V ved opstart, regnes batteriet for ikke tilsluttet, og målingen slås fra. Se [PINOUT.md](PINOUT.md).
 
 ⚠️ **VIGTIGT**: Verificér at spændingen ved målepunktet ALDRIG overstiger 3.3V!
 

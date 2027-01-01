@@ -67,6 +67,7 @@ private:
     SignalGenerator* _signalGen;
     bool _running;
     bool _apMode;
+    unsigned long _lastWiFiAttempt = 0;
 
     // Route handlers
     void setupRoutes();

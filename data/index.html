@@ -118,6 +118,28 @@
                 </div>
             </section>
 
+            <!-- Perimeterkabel -->
+            <section class="panel">
+                <h2>Perimeterkabel</h2>
+                <div class="status-item">
+                    <label>Robotten er:</label>
+                    <span id="perimeterState" class="value">-</span>
+                </div>
+                <div class="status-item">
+                    <label>Signal:</label>
+                    <span id="perimeterSignal" class="value">-</span>
+                </div>
+                <div class="status-item">
+                    <label>Sender:</label>
+                    <span id="perimeterSender" class="value">-</span>
+                </div>
+                <div class="calibration-buttons">
+                    <button id="btnCalibratePerimeter" class="btn btn-primary">Kalibrér kabel</button>
+                    <button id="btnPerimeterGuard" class="btn btn-secondary">Slå kabel til</button>
+                </div>
+                <p class="hint">Stil robotten inden for kablet med fronten 1 meter fra det, og tryk Kalibrér kabel. Derefter kører robotten kun, når den er inden for kablet.</p>
+            </section>
+
             <!-- IMU Kalibrering Panel -->
             <section class="panel imu-panel">
                 <h2>IMU Kalibrering</h2>

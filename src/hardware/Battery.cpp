@@ -1,4 +1,5 @@
 #include "Battery.h"
+#include "AnalogSampler.h"
 
 Battery::Battery() {
     voltage = 0.0;
@@ -16,16 +17,17 @@ bool Battery::begin() {
         return true; // Ikke kritisk - robotten kan køre uden
     }
 
-    // Konfigurer ADC pin
-    pinMode(BATTERY_PIN, INPUT);
-
-    // ESP32 ADC konfiguration
-    analogReadResolution(12); // 12-bit ADC (0-4095)
-    analogSetAttenuation(ADC_11db); // Fuld 3.3V range
-
     // Tag første måling
     delay(100);
     voltage = readVoltage();
+
+    // Uden batteri på benet må en måling omkring 0 V ikke stoppe robotten
+    if (voltage < BATTERY_PRESENT_VOLTAGE) {
+        Serial.printf("[Battery] WARNING: %.1fV on GPIO%d - wire not connected, battery monitoring DISABLED\n",
+                      voltage, BATTERY_PIN);
+        voltage = 0;
+        return true;
+    }
     percentage = calculatePercentage(voltage);
 
     initialized = true;
@@ -122,19 +124,7 @@ int Battery::getEstimatedTimeRemaining(float currentDraw) {
 }
 
 float Battery::readVoltage() {
-    // Tag flere målinger og lav gennemsnit for stabilitet
-    const int NUM_SAMPLES = 10;
-    long sum = 0;
-
-    for (int i = 0; i < NUM_SAMPLES; i++) {
-        sum += analogRead(BATTERY_PIN);
-        delayMicroseconds(200);
-    }
-
-    int avgADC = sum / NUM_SAMPLES;
-
-    // Konverter ADC værdi til spænding
-    float adcVoltage = (avgADC / BATTERY_ADC_MAX) * BATTERY_ADC_VREF;
+    float adcVoltage = analogSampler.readMilliVolts(BATTERY_PIN) / 1000.0;
 
     // Beregn faktisk batteri spænding gennem voltage divider
     // Vout = Vin * R2 / (R1 + R2)

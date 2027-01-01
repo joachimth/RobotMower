@@ -11,8 +11,8 @@
  * - Perimeterkabel (100m+)
  *
  * Signal:
- * - 3.2 kHz carrier frekvens
- * - Pseudo-random kodning (Ardumower kompatibel)
+ * - Kodet mønster, se src/config/PerimeterSignal.h i robottens kode
+ * - Starter selv når senderen får strøm
  * - Justerbar strøm via potentiometer (maks 1A)
  *
  * API Endpoints:
@@ -67,7 +67,9 @@ void setup() {
             delay(100);
         }
     }
-    Serial.println("[Main] Signal generator ready");
+
+    // Signalet må ikke vente på WiFi eller et menneske efter et strømsvigt
+    signalGen.start();
 
     // Initialize Web Server
     Serial.println("[Main] Initializing web server...");
@@ -85,7 +87,6 @@ void setup() {
     Serial.println();
 
     Serial.println("[Main] System ready!");
-    Serial.println("[Main] Use web interface or API to control signal");
 }
 
 // ============================================================================
@@ -125,7 +126,7 @@ void printStartupBanner() {
     Serial.println("============================================");
     Serial.println("   PERIMETER WIRE SENDER - ESP32");
     Serial.println("============================================");
-    Serial.printf("   Signal: %d Hz carrier\n", SIGNAL_CARRIER_FREQ);
+    Serial.printf("   Signal: %d us per tick\n", PERIMETER_TICK_US);
     Serial.printf("   Max current: %d mA\n", CURRENT_MAX_MA);
     Serial.println("============================================");
     Serial.println();
@@ -146,19 +147,10 @@ void updateStatus() {
 }
 
 void checkSignalHealth() {
-    if (!signalGen.isRunning()) return;
-
-    // Tjek for lav strøm (kan indikere kabelbrud)
-    float current = signalGen.getCurrentMA();
-    if (current < 10 && signalGen.getRuntime() > 5000) {
+    if (!signalGen.isWireOk()) {
         Serial.println("[Health] WARNING: Very low current - check cable connection!");
     }
-
-    // Tjek for ustabil strøm
-    static float lastCurrent = 0;
-    float diff = abs(current - lastCurrent);
-    if (diff > 200 && lastCurrent > 0) {
-        Serial.printf("[Health] WARNING: Current fluctuation: %.0f mA\n", diff);
+    if (signalGen.getCurrentMA() > CURRENT_WARNING_MA) {
+        Serial.printf("[Health] WARNING: High current: %.0f mA\n", signalGen.getCurrentMA());
     }
-    lastCurrent = current;
 }

@@ -1,5 +1,6 @@
 #include "PerimeterClient.h"
 #include <WiFi.h>
+#include <ESPmDNS.h>
 
 // ============================================================================
 // CONSTRUCTOR
@@ -24,6 +25,7 @@ PerimeterClient::PerimeterClient()
 
 bool PerimeterClient::begin(const char* ip, int port) {
     _senderIP = ip;
+    _resolvedIP = "";
     _senderPort = port;
     _initialized = true;
 
@@ -126,6 +128,7 @@ bool PerimeterClient::updateStatus() {
 
 void PerimeterClient::setSenderIP(const char* ip) {
     _senderIP = ip;
+    _resolvedIP = "";
     Serial.printf("[PerimeterClient] Sender IP changed to: %s\n", _senderIP.c_str());
 }
 
@@ -136,6 +139,10 @@ void PerimeterClient::setSenderIP(const char* ip) {
 int PerimeterClient::httpGet(const char* endpoint, String& response) {
     HTTPClient http;
     String url = buildURL(endpoint);
+    if (url.isEmpty()) {
+        response = "";
+        return HTTPC_ERROR_CONNECTION_REFUSED;
+    }
 
     http.begin(url);
     http.setConnectTimeout(PERIMETER_API_TIMEOUT);
@@ -148,6 +155,7 @@ int PerimeterClient::httpGet(const char* endpoint, String& response) {
     } else {
         response = "";
         _lastError = http.errorToString(httpCode);
+        _resolvedIP = ""; // Senderen kan have fået en ny adresse
     }
 
     http.end();
@@ -157,6 +165,10 @@ int PerimeterClient::httpGet(const char* endpoint, String& response) {
 int PerimeterClient::httpPost(const char* endpoint, String& response) {
     HTTPClient http;
     String url = buildURL(endpoint);
+    if (url.isEmpty()) {
+        response = "";
+        return HTTPC_ERROR_CONNECTION_REFUSED;
+    }
 
     http.begin(url);
     http.setConnectTimeout(PERIMETER_API_TIMEOUT);
@@ -170,6 +182,7 @@ int PerimeterClient::httpPost(const char* endpoint, String& response) {
     } else {
         response = "";
         _lastError = http.errorToString(httpCode);
+        _resolvedIP = ""; // Senderen kan have fået en ny adresse
     }
 
     http.end();
@@ -196,5 +209,17 @@ bool PerimeterClient::parseStatusResponse(const String& json) {
 }
 
 String PerimeterClient::buildURL(const char* endpoint) {
-    return "http://" + _senderIP + ":" + String(_senderPort) + endpoint;
+    if (_resolvedIP.isEmpty()) {
+        _resolvedIP = _senderIP;
+        if (_senderIP.endsWith(".local")) {
+            IPAddress address = MDNS.queryHost(_senderIP.substring(0, _senderIP.length() - 6), PERIMETER_API_TIMEOUT);
+            if (address == IPAddress()) {
+                _resolvedIP = "";
+                _lastError = _senderIP + " not found";
+                return "";
+            }
+            _resolvedIP = address.toString();
+        }
+    }
+    return "http://" + _resolvedIP + ":" + String(_senderPort) + endpoint;
 }

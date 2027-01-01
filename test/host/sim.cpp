@@ -1,5 +1,6 @@
 // Simulerer robottens kørsel på en PC med den rigtige IMU, Motors, Movement og
 // PathPlanner kode. Kør med test/host/run.sh
+#include "../../src/hardware/AnalogSampler.h"
 #include "../../src/hardware/IMU.h"
 #include "../../src/hardware/Motors.h"
 #include "../../src/navigation/Movement.h"
@@ -9,6 +10,8 @@ unsigned long simMicros = 0;
 int simPwm[40] = {};
 SerialStub Serial;
 WireStub Wire;
+AnalogSampler analogSampler;
+float AnalogSampler::readMilliVolts(int) { return 0; }
 
 void Logger::begin() {}
 void Logger::debug(String) {}
