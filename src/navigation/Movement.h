@@ -43,6 +43,12 @@ public:
     bool turnToHeading(float targetHeading);
 
     /**
+     * Vælger om drejninger kryber lidt baglæns i stedet for lidt frem
+     * @param backward true når fronten er uden for kablet
+     */
+    void setPivotBackward(bool backward) { pivotBackward = backward; }
+
+    /**
      * Stopper al bevægelse
      */
     void stop();
@@ -121,6 +127,7 @@ private:
     // Movement state
     float targetHeading;
     bool turningActive;
+    bool pivotBackward = false;
     bool movingForward;
     bool movingBackward;
 

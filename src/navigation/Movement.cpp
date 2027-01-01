@@ -95,10 +95,12 @@ bool Movement::turnToHeading(float targetHeading) {
 
     if (headingError > 0) {
         // Drej til højre (clockwise)
-        motorsPtr->turnRight(turnSpeed);
+        if (pivotBackward) motorsPtr->setSpeed(turnSpeed / 2, -turnSpeed);
+        else motorsPtr->turnRight(turnSpeed);
     } else {
         // Drej til venstre (counter-clockwise)
-        motorsPtr->turnLeft(turnSpeed);
+        if (pivotBackward) motorsPtr->setSpeed(-turnSpeed, turnSpeed / 2);
+        else motorsPtr->turnLeft(turnSpeed);
     }
 
     return false; // Stadig drejer

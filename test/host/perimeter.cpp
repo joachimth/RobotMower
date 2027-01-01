@@ -295,6 +295,21 @@ static void testGuard() {
         }
         check(passed && done && r.worstCoil > 5, "Spolen maa svinge ud i en drejning (cm)", r.worstCoil);
     }
+    for (double turn : {170.0, -170.0}) { // Næsten langs kablet, og så en vending hen over det
+        Rig r({1197, 300}, 3);
+        r.calibrate();
+        r.worstWheels = r.worstCoil = 0;
+        bool recovered = false, done = false;
+        float target = 0;
+        for (unsigned long end = millis() + 40000; millis() < end && !done; r.tick()) {
+            PerimeterGuardAction action = r.guard.update(r.perimeter.getState(), false);
+            if (action == GUARD_RECOVERED) { recovered = true; target = MowerMath::normalizeAngle(r.imu.getHeading() + turn); }
+            if (action != GUARD_PASS) continue;
+            if (recovered) done = r.movement.turnToHeading(target);
+            else r.motors.setSpeed(133, 140);
+        }
+        check(done && r.worstWheels == 0, "Vender langs kablet, hjulene ude (cm)", r.worstWheels);
+    }
     { // Kabelbrud under kørsel
         Rig r({600, 300}, 0);
         r.calibrate();

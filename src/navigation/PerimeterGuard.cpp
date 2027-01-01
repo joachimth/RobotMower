@@ -19,6 +19,7 @@ void PerimeterGuard::reset() {
     outwardKnown = false;
     signalLost = false;
     recovering = false;
+    if (movementPtr != nullptr) movementPtr->setPivotBackward(false);
     failure = "";
 }
 
@@ -60,6 +61,10 @@ bool PerimeterGuard::headingInward() const {
 
 PerimeterGuardAction PerimeterGuard::update(PerimeterState state, bool obstacleAhead) {
     observe(state);
+
+    // En drejning kryber lidt frem. Er fronten ude, skal den krybe tilbage i stedet,
+    // så hjulene ikke følger med ud over kablet.
+    movementPtr->setPivotBackward(state == PERIMETER_OUTSIDE);
 
     if (state == PERIMETER_NO_SIGNAL) {
         if (!signalLost) {
