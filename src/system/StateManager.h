@@ -64,6 +64,14 @@ public:
      */
     bool takeResume();
 
+    /** Er klipningen sat på pause, så Start fortsætter mønsteret? */
+    bool isPaused() const { return paused; }
+
+    /** Klipper, vender eller undviger */
+    bool isMowing() const {
+        return currentState == STATE_MOWING || currentState == STATE_TURNING || currentState == STATE_AVOIDING;
+    }
+
     /**
      * Hent nuværende tilstand
      * @return Nuværende state

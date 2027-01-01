@@ -59,6 +59,9 @@
 #include "navigation/PathPlanner.h"
 #include "navigation/ObstacleAvoidance.h"
 #include "navigation/Movement.h"
+#include "navigation/Odometry.h"
+#include "navigation/CoverageMap.h"
+#include "navigation/MowingNavigator.h"
 
 // Web
 #include "web/WebServer.h"
@@ -97,6 +100,9 @@ PerimeterClient perimeterClient;
 PathPlanner pathPlanner;
 ObstacleAvoidance obstacleAvoid;
 Movement movement;
+Odometry odometry;
+CoverageMap coverageMap;
+MowingNavigator navigator;
 
 // Web
 MowerWebServer webServer;
@@ -128,6 +134,12 @@ volatile CalibrationType pendingCalibration = CAL_NONE;
 
 // true i første gennemløb efter et state skift
 bool stateJustEntered = false;
+
+// Mønsteret er i gang (sat efter nedtællingen ved start)
+volatile bool patternRunning = false;
+
+// Hvorfor klipningen sluttede, vises i web interfacet
+const char* volatile mowingNote = "";
 
 // Den state der blev håndteret i forrige gennemløb
 RobotState lastHandledState = STATE_IDLE;
@@ -168,6 +180,7 @@ void updateDisplay();
 void updateBattery();
 void updateWebStatus();
 void updateMotorCurrent();
+void checkMowingTime();
 void checkSafetyConditions();
 bool waitInState(unsigned long durationMs);
 bool backUp(int distanceCm);
@@ -303,6 +316,7 @@ void loop() {
     }
 
     cuttingMech.update();
+    checkMowingTime();
 
     // Update state manager
     stateManager.update();
@@ -416,6 +430,9 @@ void initializeNavigation() {
         return;
     }
 
+    navigator.begin(&motors, &imu, &movement, &sensors, &obstacleAvoid, &odometry,
+                    &pathPlanner, &coverageMap);
+
     Logger::info("Navigation initialized successfully");
 }
 
@@ -459,6 +476,8 @@ void initializeWeb() {
 
     // Set hardware references for API
     webAPI.setHardwareReferences(&stateManager, &battery, &sensors, &imu, &motors, &cuttingMech);
+
+    webAPI.setMowingReferences(&navigator, &pathPlanner, &coverageMap, &odometry);
 
     #if ENABLE_PERIMETER
     // Set perimeter references for API
@@ -595,6 +614,7 @@ void handleIdleState() {
     // Lås kniven hver gang robotten stopper
     if (stateJustEntered) {
         cuttingMech.setSafetyLock(true);
+        patternRunning = false;
     }
 
     // Robot er idle - venter på kommando
@@ -791,29 +811,61 @@ void prepareForUpdate() {
     cuttingMech.stop();
 }
 
+// Sekunder til robotten går i gang efter Start, 0 = er i gang (kaldes fra web)
+int getStartCountdown() {
+    if (stateManager.getState() != STATE_MOWING || patternRunning) {
+        return 0;
+    }
+    unsigned long waited = stateManager.getTimeInState();
+    return waited < MOWING_START_DELAY ? (MOWING_START_DELAY - waited) / 1000 + 1 : 0;
+}
+
 void handleMowingState() {
-    // Nyt mønster når klipning startes (men ikke efter drejning eller undvigelse).
-    // Rækkerne lægges langs den retning robotten peger ved start.
+    static bool starting = false;
+    static bool rowEntered = false; // Huskes mens der ventes på nedtælling og kniv
+
+    if (stateJustEntered) {
+        rowEntered = true;
+    }
+
+    // Startet af brugeren, og ikke bare tilbage fra vending eller undvigelse
     if (stateJustEntered && (lastHandledState == STATE_IDLE ||
                              lastHandledState == STATE_MANUAL ||
                              lastHandledState == STATE_CALIBRATING)) {
-        movement.stop();
-        if (stateManager.takeResume() && pathPlanner.isActive()) {
-            Logger::info("Resuming mowing pattern");
-            if (pathPlanner.isTurning()) {
-                stateManager.transition(STATE_MOWING, STATE_TURNING);
-                return;
-            }
-        } else {
-            pathPlanner.startNewPattern(imu.getHeading());
+        starting = true;
+        patternRunning = false;
+        mowingNote = "";
+        if (!stateManager.isPaused()) {
+            pathPlanner.reset(); // Et stoppet mønster må ikke kunne genoptages
         }
+        Logger::info("Starting in " + String(MOWING_START_DELAY / 1000) + " seconds - keep clear!");
+    }
+
+    if (starting) {
+        movement.stop();
+        if (stateManager.getTimeInState() < MOWING_START_DELAY) {
+            return;
+        }
+        starting = false;
+
+        bool resume = stateManager.takeResume() && pathPlanner.isActive();
+        if (resume) {
+            Logger::info("Resuming mowing pattern");
+            navigator.resetSessionTime();
+        } else {
+            // Rækkerne lægges langs den retning robotten peger nu
+            navigator.start();
+        }
+        patternRunning = true;
+
         if (cuttingMech.isSafetyLocked()) {
             Logger::warning("Blade is locked - driving without cutting");
         }
+        if (resume && pathPlanner.isTurning()) {
+            stateManager.transition(STATE_MOWING, STATE_TURNING);
+            return;
+        }
     }
-
-    // Opdater path planner
-    pathPlanner.update();
 
     // Tjek for perimeter grænse
     #if ENABLE_PERIMETER
@@ -826,133 +878,99 @@ void handleMowingState() {
     }
     #endif
 
-    // Tjek for forhindringer
+    // Start kniven, og lad den nå op i fart før der køres
     obstacleAvoid.update(&sensors);
-
-    if (obstacleAvoid.hasObstacle()) {
-        // Forhindring detekteret - skift til AVOIDING state
-        stateManager.transition(STATE_MOWING, STATE_AVOIDING);
-        return;
-    }
-
-    // Tjek om vi skal dreje
-    if (pathPlanner.shouldTurn()) {
-        if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
-            pathPlanner.startTurn();
+    if (!cuttingMech.isSafetyLocked() && !obstacleAvoid.hasObstacle()) {
+        if (!cuttingMech.isRunning()) {
+            cuttingMech.start();
         }
-        return;
+        if (cuttingMech.getTimeSinceStart() < BLADE_SPINUP_TIME) {
+            movement.stop();
+            return;
+        }
     }
 
-    // Kør lige fremad
-    float targetHeading = pathPlanner.getTargetHeading();
-    movement.setTargetHeading(targetHeading);
-    movement.driveStraight(settings.cruiseSpeed);
+    NavResult result = navigator.driveRow(rowEntered);
+    rowEntered = false;
 
-    // Start klippermotor hvis ikke allerede kører
-    if (!cuttingMech.isRunning() && !cuttingMech.isSafetyLocked()) {
-        cuttingMech.start();
+    switch (result) {
+        case NAV_TURN:
+            if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
+                pathPlanner.startTurn();
+            }
+            break;
+        case NAV_OBSTACLE:
+            cuttingMech.stop();
+            stateManager.transition(STATE_MOWING, STATE_AVOIDING);
+            break;
+        case NAV_STUCK:
+            stateManager.handleError("Robotten sidder fast");
+            break;
+        default:
+            break;
     }
 }
 
 void handleTurningState() {
-    // Skift til næste række: drej 90 grader, kør én rækkebredde, drej 90 grader
-    enum TurnPhase { TURN_OUT, SHIFT_ROW, TURN_IN };
-    static TurnPhase phase = TURN_OUT;
-    static float sideHeading = 0;
-    static unsigned long shiftStartTime = 0;
-
-    if (stateJustEntered) {
-        cuttingMech.stop();
-        phase = TURN_OUT;
-        float turn = (pathPlanner.getTurnDirection() == RIGHT) ? TURN_ANGLE : -TURN_ANGLE;
-        sideHeading = MowerMath::normalizeAngle(pathPlanner.getTargetHeading() + turn);
-    }
-
     if (stateManager.getTimeInState() > TURN_TIMEOUT) {
         stateManager.handleError("Turn timeout - robot stuck?");
         return;
     }
 
-    switch (phase) {
-        case TURN_OUT:
-            if (movement.turnToHeading(sideHeading)) {
-                movement.setTargetHeading(sideHeading);
-                shiftStartTime = millis();
-                phase = SHIFT_ROW;
-            }
+    NavResult result = navigator.turn(stateJustEntered);
+
+    // Kniven kører videre i vendingen, så enderne også bliver klippet. Den
+    // stoppes hvis noget er tæt på, eller mens gyroen skal have ro.
+    if (obstacleAvoid.hasObstacle() || navigator.isResting()) {
+        cuttingMech.stop();
+    }
+
+    switch (result) {
+        case NAV_ROW:
+            stateManager.transition(STATE_TURNING, STATE_MOWING);
             break;
-
-        case SHIFT_ROW: {
-            unsigned long shiftTime = pathPlanner.getRowWidth() / ESTIMATED_SLOW_SPEED * 1000;
-            obstacleAvoid.update(&sensors);
-
-            if (millis() - shiftStartTime < shiftTime && !obstacleAvoid.hasObstacle()) {
-                movement.driveStraight(MOTOR_SLOW_SPEED);
-                break;
-            }
-
-            movement.stop();
-            pathPlanner.completeTurn();
-            pathPlanner.nextRow(); // Vender target heading 180 grader
-
-            if (pathPlanner.isPatternComplete()) {
-                Logger::info("Mowing pattern complete!");
-                stateManager.transition(STATE_TURNING, STATE_IDLE);
-            } else {
-                phase = TURN_IN;
-            }
+        case NAV_FINISHED:
+            Logger::info("Mowing complete! " + String(coverageMap.getCutArea(), 0) + " m2");
+            mowingNote = "Feltet er færdigt";
+            stateManager.transition(STATE_TURNING, STATE_IDLE);
             break;
-        }
-
-        case TURN_IN:
-            if (movement.turnToHeading(pathPlanner.getTargetHeading())) {
-                stateManager.transition(STATE_TURNING, STATE_MOWING);
-            }
+        case NAV_STUCK:
+            stateManager.handleError("Robotten sidder fast");
+            break;
+        default:
             break;
     }
 }
 
 void handleAvoidingState() {
-    // Stop klippermotor
+    // Noget er tæt på: kniven står stille indtil vi er forbi
     cuttingMech.stop();
 
-    int backupDistance = BACKUP_DISTANCE;
-    Direction turnDirection = RIGHT;
-    unsigned long turnTime = 1000;
-
-    switch (obstacleAvoid.getAvoidanceDirection()) {
-        case AVOID_LEFT:
-            Logger::info("Avoiding - turning left");
-            turnDirection = LEFT;
+    switch (navigator.avoid(stateJustEntered)) {
+        case NAV_ROW:
+            stateManager.transition(STATE_AVOIDING, STATE_MOWING);
             break;
-
-        case AVOID_RIGHT:
-            Logger::info("Avoiding - turning right");
+        case NAV_TURN:
+            if (stateManager.transition(STATE_AVOIDING, STATE_TURNING)) {
+                pathPlanner.startTurn();
+            }
             break;
-
-        case AVOID_BACK:
-            Logger::info("Avoiding - backing up");
-            backupDistance = BACKUP_DISTANCE * 2;
-            turnTime = 1500;
+        case NAV_STUCK:
+            stateManager.handleError("Robotten sidder fast");
+            break;
+        default:
             break;
     }
+}
 
-    if (!backUp(backupDistance)) {
-        return; // Afbrudt
-    }
-
-    movement.turnInPlace(turnDirection, MOTOR_TURN_SPEED);
-    if (!waitInState(turnTime)) {
-        return; // Afbrudt
-    }
-    movement.stop();
-
-    // Tjek om vejen er fri. Hvis ikke, prøves igen i næste loop.
-    sensors.updateAll();
-    obstacleAvoid.update(&sensors);
-
-    if (!obstacleAvoid.hasObstacle()) {
-        stateManager.transition(STATE_AVOIDING, STATE_MOWING);
+// Hold pause når klippetiden er brugt. Batteriet til motorerne måles ikke, og
+// et LiPo batteri tager skade af at blive kørt helt fladt.
+void checkMowingTime() {
+    if (stateManager.isMowing() && patternRunning &&
+        navigator.getSessionTime() > settings.maxMinutes * 60000UL) {
+        Logger::warning("Maximum mowing time reached - pausing");
+        mowingNote = "Maks klippetid nået. Skift eller oplad batteriet, og tryk Start for at fortsætte";
+        stateManager.pauseMowing();
     }
 }
 
@@ -999,6 +1017,7 @@ void updateSensors() {
 void updateIMU() {
     #if ENABLE_IMU
     imu.update();
+    navigator.track(stateManager.isMowing() && patternRunning, cuttingMech.isRunning());
 
     // Tjek for væltet robot, også hvis klipperen kører i manuel tilstand
     if (imu.isTilted() && (stateManager.isActive() || cuttingMech.isRunning())) {
@@ -1085,15 +1104,7 @@ void checkSafetyConditions() {
         return;
     }
 
-    // 2. Robot væltet
-    #if ENABLE_IMU && AUTO_STOP_ON_TILT
-    if (imu.isTilted() && stateManager.isActive()) {
-        stateManager.handleError("Robot tilted/flipped");
-        return;
-    }
-    #endif
-
-    // 3. Kritisk forhindring direkte foran
+    // 2. Kritisk forhindring direkte foran
     obstacleAvoid.update(&sensors);
     // Kun ved fremadkørsel - ellers blokeres den drejning der skal føre os væk
     bool drivingForward = motors.getLeftSpeed() > 0 && motors.getRightSpeed() > 0;
@@ -1102,7 +1113,7 @@ void checkSafetyConditions() {
         Logger::warning("Critical obstacle - stopped");
     }
 
-    // 4. Perimeter grænse
+    // 3. Perimeter grænse
     #if ENABLE_PERIMETER
     if (perimeterReceiver.hasSignal() && stateManager.isActive()) {
         if (perimeterReceiver.isOutside()) {

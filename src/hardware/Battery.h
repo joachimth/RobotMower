@@ -48,6 +48,11 @@ public:
     bool isLow();
 
     /**
+     * Kan spændingen måles? false når BATTERY_PIN ikke er en ADC1 pin.
+     */
+    bool isAvailable() const { return initialized; }
+
+    /**
      * Tjek om batteri er kritisk lavt
      * @return true hvis under CRITICAL_VOLTAGE threshold
      */

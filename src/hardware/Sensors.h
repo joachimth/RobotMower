@@ -103,6 +103,15 @@ private:
      */
     bool isValidDistance(float distance);
 
+    /**
+     * Gem en ny måling og returnér medianen af de seneste 3. Et enkelt falsk
+     * ekko fra et græsstrå stopper derfor ikke robotten.
+     */
+    float filtered(uint8_t sensor, float distance);
+
+    float history[3][3];
+    uint8_t historyIndex[3];
+
     // Cachede sensor værdier
     float leftDistance;
     float middleDistance;

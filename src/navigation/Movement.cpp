@@ -153,6 +153,14 @@ void Movement::setTargetHeading(float heading) {
     targetHeading = newHeading;
 }
 
+void Movement::steerToHeading(float heading) {
+    targetHeading = MowerMath::normalizeAngle(heading);
+}
+
+float Movement::getHeadingError() {
+    return initialized ? MowerMath::angleDifference(imuPtr->getHeading(), targetHeading) : 0.0;
+}
+
 void Movement::holdCurrentHeading() {
     if (!initialized) {
         return;

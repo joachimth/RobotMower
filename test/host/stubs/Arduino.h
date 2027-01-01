@@ -20,8 +20,8 @@ struct String : std::string {
     String(const char* s = "") : std::string(s) {}
     String(const std::string& s) : std::string(s) {}
     String(int v) : std::string(std::to_string(v)) {}
-    String(float v, int = 2) : std::string(std::to_string(v)) {}
-    String(double v, int = 2) : std::string(std::to_string(v)) {}
+    String(float v, int d = 2) : String((double)v, d) {}
+    String(double v, int d = 2) { char b[40]; snprintf(b, sizeof b, "%.*f", d, v); assign(b); }
 };
 inline String operator+(const String& a, const String& b) { return String(static_cast<const std::string&>(a) + static_cast<const std::string&>(b)); }
 inline String operator+(const char* a, const String& b) { return String(a) + b; }
@@ -39,6 +39,7 @@ inline void feedLoopWDT() {}
 extern int simPwm[40];
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
+unsigned long pulseIn(int pin, int level, unsigned long timeout);
 inline int analogRead(int) { return 0; }
 inline void analogReadResolution(int) {}
 inline void analogSetAttenuation(int) {}

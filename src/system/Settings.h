@@ -13,14 +13,24 @@ struct Settings {
     volatile int cruiseSpeed = MOTOR_CRUISE_SPEED;        // PWM
     volatile int rowWidth = MOWING_PATTERN_WIDTH;         // cm
 
+    // Feltet der klippes, set fra startpunktet i startretningen
+    volatile int fieldLength = FIELD_LENGTH_DEFAULT;      // cm frem
+    volatile int fieldWidth = FIELD_WIDTH_DEFAULT;        // cm til siden
+    volatile bool fieldLeft = false;                      // true = feltet ligger til venstre
+    volatile bool crossPass = true;                       // Klip på tværs bagefter
+    volatile int maxMinutes = MOWING_MAX_MINUTES;         // Pause efter så mange minutter
+
+    // Målt fart ved MOTOR_CRUISE_SPEED (cm/s). Al positionsberegning bygger på den.
+    volatile float cruiseCmPerSec = ESTIMATED_CRUISE_SPEED;
+
     /** Indlæs fra flash */
     void load();
 
     /** Begræns til gyldige værdier og gem i flash */
-    void update(int newObstacleThreshold, int newCruiseSpeed, int newRowWidth);
+    void save();
 
 private:
-    void apply(int newObstacleThreshold, int newCruiseSpeed, int newRowWidth);
+    void clamp();
 };
 
 extern Settings settings;

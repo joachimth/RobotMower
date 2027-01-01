@@ -56,6 +56,11 @@ public:
     bool isCriticalObstacle();
 
     /**
+     * Ser alle tre sensorer noget? Så er det en kant og ikke en enkelt ting.
+     */
+    bool isWide();
+
+    /**
      * Nulstil obstacle detection
      */
     void reset();
@@ -88,6 +93,7 @@ private:
     // Obstacle detection state
     bool obstacleDetected;
     bool criticalObstacle;
+    bool wideObstacle;
     AvoidanceDirection avoidanceDirection;
     float closestObstacleDistance;
 
