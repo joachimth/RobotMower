@@ -822,6 +822,11 @@ int getStartCountdown() {
 
 void handleMowingState() {
     static bool starting = false;
+    static bool rowEntered = false; // Huskes mens der ventes på nedtælling og kniv
+
+    if (stateJustEntered) {
+        rowEntered = true;
+    }
 
     // Startet af brugeren, og ikke bare tilbage fra vending eller undvigelse
     if (stateJustEntered && (lastHandledState == STATE_IDLE ||
@@ -830,6 +835,9 @@ void handleMowingState() {
         starting = true;
         patternRunning = false;
         mowingNote = "";
+        if (!stateManager.isPaused()) {
+            pathPlanner.reset(); // Et stoppet mønster må ikke kunne genoptages
+        }
         Logger::info("Starting in " + String(MOWING_START_DELAY / 1000) + " seconds - keep clear!");
     }
 
@@ -882,7 +890,10 @@ void handleMowingState() {
         }
     }
 
-    switch (navigator.driveRow(stateJustEntered)) {
+    NavResult result = navigator.driveRow(rowEntered);
+    rowEntered = false;
+
+    switch (result) {
         case NAV_TURN:
             if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
                 pathPlanner.startTurn();
