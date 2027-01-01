@@ -5,6 +5,7 @@
 #include "../hardware/IMU.h"
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
+#include "../navigation/MowingNavigator.h"
 #include "../system/Settings.h"
 #if ENABLE_PERIMETER
 #include "../hardware/PerimeterReceiver.h"
@@ -23,6 +24,10 @@ extern bool requestCuttingLock(bool locked);
 // Manuel kørsel - udføres af loop() i main.cpp. Returnerer false i fejltilstand.
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
+
+// Klipningens status
+extern int getStartCountdown();
+extern const char* volatile mowingNote;
 
 static void sendErrorState(AsyncWebServerRequest *request) {
     request->send(409, "application/json", "{\"error\":\"Robot in ERROR state - reset the error first\"}");
@@ -100,11 +105,6 @@ void WebAPI::setupRoutes() {
         handlePause(request);
     });
 
-    // POST /api/calibrate (gyro kalibrering)
-    server->on("/api/calibrate", HTTP_POST, [this](AsyncWebServerRequest *request) {
-        handleCalibrate(request);
-    });
-
     // POST /api/calibrate/mag (magnetometer kalibrering)
     server->on("/api/calibrate/mag", HTTP_POST, [this](AsyncWebServerRequest *request) {
         handleCalibrateMag(request);
@@ -134,6 +134,29 @@ void WebAPI::setupRoutes() {
         if (request->_tempObject != nullptr) {
             memcpy((char*)request->_tempObject + index, data, len);
         }
+    });
+
+    // GET /api/map (kort over klippet område)
+    server->on("/api/map", HTTP_GET, [this](AsyncWebServerRequest *request) {
+        request->send(200, "application/json",
+                      mapPtr->toJSON(plannerPtr->getMapForward(), plannerPtr->getMapRight()));
+    });
+
+    // POST /api/calibrate/speed/start (nulstil den målte strækning)
+    server->on("/api/calibrate/speed/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        odometryPtr->resetTrip();
+        request->send(200, "application/json", "{\"status\":\"measuring\"}");
+    });
+
+    // POST /api/calibrate/speed/finish (measured = cm målt med målebånd)
+    server->on("/api/calibrate/speed/finish", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        handleCalibrateSpeed(request);
+    });
+
+    // POST /api/calibrate (gyro kalibrering)
+    // Skal stå efter /api/calibrate/..., fordi serveren også matcher på starten af adressen
+    server->on("/api/calibrate", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        handleCalibrate(request);
     });
 
     // POST /api/reset-error
@@ -324,10 +347,17 @@ void WebAPI::handleUpdateSettings(AsyncWebServerRequest *request) {
     }
 
     // Felter der ikke er med beholder deres værdi
-    settings.update(
-        doc["obstacleThreshold"].isNull() ? settings.obstacleThreshold : doc["obstacleThreshold"].as<int>(),
-        doc["motorCruiseSpeed"].isNull() ? settings.cruiseSpeed : doc["motorCruiseSpeed"].as<int>(),
-        doc["rowWidth"].isNull() ? settings.rowWidth : doc["rowWidth"].as<int>());
+    Settings next = settings;
+    next.obstacleThreshold = doc["obstacleThreshold"] | (int)settings.obstacleThreshold;
+    next.cruiseSpeed = doc["motorCruiseSpeed"] | (int)settings.cruiseSpeed;
+    next.rowWidth = doc["rowWidth"] | (int)settings.rowWidth;
+    next.fieldLength = doc["fieldLength"] | (int)settings.fieldLength;
+    next.fieldWidth = doc["fieldWidth"] | (int)settings.fieldWidth;
+    next.fieldLeft = doc["fieldLeft"] | (bool)settings.fieldLeft;
+    next.crossPass = doc["crossPass"] | (bool)settings.crossPass;
+    next.maxMinutes = doc["maxMinutes"] | (int)settings.maxMinutes;
+    next.save(); // Begrænser også værdierne
+    settings = next;
 
     Logger::info("API: Settings updated");
     request->send(200, "application/json", createSettingsJSON()); // De faktiske værdier
@@ -349,6 +379,7 @@ String WebAPI::createStatusJSON() {
     // Battery
     if (batteryPtr != nullptr) {
         JsonObject battery = doc["battery"].to<JsonObject>();
+        battery["available"] = batteryPtr->isAvailable();
         battery["voltage"] = batteryPtr->getVoltage();
         battery["percentage"] = batteryPtr->getPercentage();
         battery["isLow"] = batteryPtr->isLow();
@@ -401,6 +432,23 @@ String WebAPI::createStatusJSON() {
         cutting["safetyLocked"] = cuttingMechPtr->isSafetyLocked();
     }
 
+    // Klipning
+    if (navigatorPtr != nullptr) {
+        JsonObject mowing = doc["mowing"].to<JsonObject>();
+        mowing["active"] = plannerPtr->isActive();
+        mowing["paused"] = stateManagerPtr->isPaused() && plannerPtr->isActive();
+        mowing["startsIn"] = getStartCountdown();
+        mowing["percent"] = plannerPtr->getPercent();
+        mowing["row"] = plannerPtr->getCurrentRow() + 1;
+        mowing["rows"] = plannerPtr->getTotalRows();
+        mowing["pass"] = plannerPtr->getPass();
+        mowing["passes"] = plannerPtr->getTotalPasses();
+        mowing["areaM2"] = mapPtr->getCutArea();
+        mowing["seconds"] = navigatorPtr->getTotalTime() / 1000;
+        mowing["note"] = (const char*)mowingNote;
+        doc["tripCm"] = odometryPtr->getTrip();
+    }
+
     // Perimeter
     #if ENABLE_PERIMETER
     if (perimeterReceiverPtr != nullptr) {
@@ -441,10 +489,50 @@ String WebAPI::createSettingsJSON() {
     doc["motorCruiseSpeed"] = (int)settings.cruiseSpeed;
     doc["rowWidth"] = (int)settings.rowWidth;
     doc["turnAngle"] = TURN_ANGLE;
+    doc["fieldLength"] = (int)settings.fieldLength;
+    doc["fieldWidth"] = (int)settings.fieldWidth;
+    doc["fieldLeft"] = (bool)settings.fieldLeft;
+    doc["crossPass"] = (bool)settings.crossPass;
+    doc["maxMinutes"] = (int)settings.maxMinutes;
+    doc["cruiseCmPerSec"] = (float)settings.cruiseCmPerSec;
 
     String output;
     serializeJson(doc, output);
     return output;
+}
+
+void WebAPI::setMowingReferences(MowingNavigator* navigator, PathPlanner* planner,
+                                 CoverageMap* map, Odometry* odometry) {
+    navigatorPtr = navigator;
+    plannerPtr = planner;
+    mapPtr = map;
+    odometryPtr = odometry;
+}
+
+void WebAPI::handleCalibrateSpeed(AsyncWebServerRequest *request) {
+    float measured = request->hasParam("measured", true)
+        ? request->getParam("measured", true)->value().toFloat() : 0;
+    float trip = fabsf(odometryPtr->getTrip());
+
+    if (motorsPtr->isMoving() || stateManagerPtr->isActive()) {
+        request->send(409, "application/json", "{\"error\":\"Stop robotten først\"}");
+        return;
+    }
+    if (trip < 50 || measured < 50) {
+        request->send(400, "application/json", "{\"error\":\"Kør og mål mindst 50 cm\"}");
+        return;
+    }
+    float speed = settings.cruiseCmPerSec * measured / trip;
+    if (speed < 5 || speed > 100) {
+        request->send(400, "application/json", "{\"error\":\"Målingen passer ikke med kørslen - prøv igen\"}");
+        return;
+    }
+
+    settings.cruiseCmPerSec = speed;
+    settings.save();
+    odometryPtr->resetTrip();
+    Logger::info("Speed calibrated: " + String(speed, 1) + " cm/s");
+    request->send(200, "application/json", createSettingsJSON());
 }
 
 // ============================================================================

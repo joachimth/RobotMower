@@ -15,6 +15,10 @@ class Sensors;
 class IMU;
 class Motors;
 class CuttingMechanism;
+class MowingNavigator;
+class PathPlanner;
+class CoverageMap;
+class Odometry;
 #if ENABLE_PERIMETER
 class PerimeterReceiver;
 class PerimeterClient;
@@ -88,6 +92,8 @@ private:
     void handleGetSettings(AsyncWebServerRequest *request);
     void handleUpdateSettings(AsyncWebServerRequest *request);
 
+    void handleCalibrateSpeed(AsyncWebServerRequest *request);
+
     // Manuel kontrol handlers
     void handleManualForward(AsyncWebServerRequest *request);
     void handleManualBackward(AsyncWebServerRequest *request);
@@ -116,6 +122,10 @@ private:
     IMU* imuPtr;
     Motors* motorsPtr;
     CuttingMechanism* cuttingMechPtr;
+    MowingNavigator* navigatorPtr = nullptr;
+    PathPlanner* plannerPtr = nullptr;
+    CoverageMap* mapPtr = nullptr;
+    Odometry* odometryPtr = nullptr;
     #if ENABLE_PERIMETER
     PerimeterReceiver* perimeterReceiverPtr;
     PerimeterClient* perimeterClientPtr;
@@ -125,6 +135,12 @@ private:
     bool initialized;
 
 public:
+    /**
+     * Sætter referencer til klipningens navigation
+     */
+    void setMowingReferences(MowingNavigator* navigator, PathPlanner* planner,
+                             CoverageMap* map, Odometry* odometry);
+
     #if ENABLE_PERIMETER
     /**
      * Sætter perimeter references (kaldes fra main)

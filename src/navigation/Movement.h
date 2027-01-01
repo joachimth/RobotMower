@@ -73,6 +73,17 @@ public:
     void setTargetHeading(float heading);
 
     /**
+     * Flyt målet løbende under kørsel uden at nulstille kursstyringen
+     * @param heading Ny heading (grader)
+     */
+    void steerToHeading(float heading);
+
+    /**
+     * Hent nuværende kursfejl, positiv = målet er til højre (grader)
+     */
+    float getHeadingError();
+
+    /**
      * Brug nuværende retning som target heading og nulstil kursstyringen
      */
     void holdCurrentHeading();

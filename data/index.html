@@ -59,7 +59,28 @@
                     <button id="btnPause" class="btn btn-warning">Pause</button>
                     <button id="btnCalibrate" class="btn btn-secondary">Kalibrér</button>
                 </div>
+                <p id="mowingHint" class="mowing-hint"></p>
                 <button id="btnResetError" class="btn btn-warning hidden">Nulstil fejl</button>
+            </section>
+
+            <!-- Klipning -->
+            <section class="panel map-panel">
+                <h2>Klipning</h2>
+                <div class="progress-bar"><div id="mowingProgress" class="progress-fill"></div></div>
+                <div class="status-grid">
+                    <div class="status-item"><label>Række:</label><span id="mowingRow" class="value">-</span></div>
+                    <div class="status-item"><label>Klippet:</label><span id="mowingArea" class="value">-</span></div>
+                    <div class="status-item"><label>Tid:</label><span id="mowingTime" class="value">-</span></div>
+                    <div class="status-item"><label>Omgang:</label><span id="mowingPass" class="value">-</span></div>
+                </div>
+                <canvas id="mapCanvas" width="600" height="420"></canvas>
+                <p class="map-legend">
+                    <span class="item"><span class="key key-cut"></span>Klippet</span>
+                    <span class="item"><span class="key key-driven"></span>Kørt uden kniv</span>
+                    <span class="item"><span class="key key-obstacle"></span>Forhindring</span>
+                    <span class="item"><span class="key key-robot"></span>Robot</span>
+                </p>
+                <p class="hint">Positionen er anslået ud fra motorernes fart og retningen. Opad er startretningen.</p>
             </section>
 
             <!-- Manual Control Panel -->
@@ -174,6 +195,37 @@
             <!-- Settings -->
             <section class="panel settings-panel">
                 <h2>Indstillinger</h2>
+                <h3>Plænen</h3>
+                <p class="hint">Sæt robotten i plænens hjørne med næsen langs den lange side, før du trykker Start.</p>
+                <div class="settings-grid">
+                    <div class="setting-item">
+                        <label for="fieldLength">Længde frem:</label>
+                        <input type="number" id="fieldLength" min="1" max="30" step="0.5" value="5">
+                        <span>m</span>
+                    </div>
+                    <div class="setting-item">
+                        <label for="fieldWidth">Bredde til siden:</label>
+                        <input type="number" id="fieldWidth" min="0.5" max="30" step="0.5" value="5">
+                        <span>m</span>
+                    </div>
+                    <div class="setting-item">
+                        <label for="fieldLeft">Plænen ligger til:</label>
+                        <select id="fieldLeft">
+                            <option value="false">Højre for robotten</option>
+                            <option value="true">Venstre for robotten</option>
+                        </select>
+                    </div>
+                    <div class="setting-item">
+                        <label for="crossPass">Klip også på tværs:</label>
+                        <input type="checkbox" id="crossPass" checked>
+                    </div>
+                    <div class="setting-item">
+                        <label for="maxMinutes">Pause efter:</label>
+                        <input type="number" id="maxMinutes" min="5" max="240" value="60">
+                        <span>min</span>
+                    </div>
+                </div>
+                <h3>Robotten</h3>
                 <div class="settings-grid">
                     <div class="setting-item">
                         <label for="obstacleThreshold">Forhindring Tærskel:</label>
@@ -192,6 +244,18 @@
                     </div>
                 </div>
                 <button id="btnSaveSettings" class="btn btn-primary">Gem Indstillinger</button>
+
+                <h3>Mål farten</h3>
+                <p class="hint">Uden en målt fart passer hverken rækkernes længde eller afstand. Læg et mærke ved robotten,
+                    tryk "Begynd", kør mindst 2 m ligeud med Frem, mål afstanden og skriv den her.</p>
+                <div class="speed-calibration">
+                    <button id="btnSpeedStart" class="btn btn-secondary">Begynd</button>
+                    <label for="measuredDistance">Målt afstand:</label>
+                    <input type="number" id="measuredDistance" min="50" max="3000">
+                    <span>cm</span>
+                    <button id="btnSpeedFinish" class="btn btn-primary">Gem fart</button>
+                </div>
+                <p>Robotten regner med at have kørt <strong id="tripDistance">-</strong> cm. Fart: <strong id="cruiseSpeed">-</strong> cm/s</p>
             </section>
         </main>
 

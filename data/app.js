@@ -79,6 +79,9 @@ function initializeEventListeners() {
 
     // Settings
     document.getElementById('btnSaveSettings').addEventListener('click', handleSaveSettings);
+    document.getElementById('btnSpeedStart').addEventListener('click', () =>
+        sendCommand('/api/calibrate/speed/start', 'Måling begyndt - kør ligeud med Frem', 'Måling kunne ikke begynde'));
+    document.getElementById('btnSpeedFinish').addEventListener('click', handleSpeedFinish);
     document.getElementById('motorSpeed').addEventListener('input', function(e) {
         document.getElementById('motorSpeedValue').textContent = e.target.value;
     });
@@ -208,6 +211,8 @@ function startStatusUpdates() {
         }
     }, 1000);
     setInterval(fetchLogs, 3000);
+    setInterval(fetchMap, 3000);
+    fetchMap();
 }
 
 // Hent robottens egne log beskeder
@@ -262,15 +267,22 @@ async function fetchStatus() {
 function updateDashboard(data) {
     // State
     if (data.state) {
-        document.getElementById('robotState').textContent = data.error ? `${data.state}: ${data.error}` : data.state;
+        document.getElementById('robotState').textContent = stateText(data);
         if (data.cutting) {
             showBlade(data.cutting);
         }
         document.getElementById('btnResetError').classList.toggle('hidden', data.state !== 'ERROR');
     }
 
+    if (data.mowing) {
+        showMowing(data);
+    }
+
     // Battery
-    if (data.battery) {
+    if (data.battery && data.battery.available === false) {
+        document.getElementById('batteryVoltage').textContent = 'Måles ikke';
+        document.getElementById('batteryPercent').textContent = 'Batteriet måles ikke endnu';
+    } else if (data.battery) {
         const voltage = data.battery.voltage.toFixed(1);
         const percentage = data.battery.percentage;
 
@@ -323,6 +335,130 @@ function updateDashboard(data) {
     // Free heap
     if (data.freeHeap) {
         document.getElementById('freeHeap').textContent = Math.floor(data.freeHeap / 1024);
+    }
+}
+
+const STATE_NAMES = {
+    IDLE: 'Klar', MANUAL: 'Manuel kørsel', CALIBRATING: 'Kalibrerer', MOWING: 'Klipper',
+    TURNING: 'Vender', AVOIDING: 'Kører uden om noget', RETURNING: 'Kører hjem',
+    SEARCHING_SIGNAL: 'Søger efter kablet', CHARGING: 'Lader', ERROR: 'Fejl'
+};
+const ERROR_NAMES = {
+    'Robot tilted': 'Robotten er løftet eller vippet',
+    'Critical battery': 'Batteriet er fladt',
+    'Critical battery voltage': 'Batteriet er fladt'
+};
+
+function stateText(data) {
+    const name = STATE_NAMES[data.state] || data.state;
+    return data.error ? `${name}: ${ERROR_NAMES[data.error] || data.error}` : name;
+}
+
+// Klipningens fremdrift, og hvad brugeren skal vide lige nu
+let mowingNow = false;
+
+function showMowing(data) {
+    const mowing = data.mowing;
+    const locked = data.cutting && data.cutting.safetyLocked;
+    mowingNow = ['MOWING', 'TURNING', 'AVOIDING'].includes(data.state);
+
+    let hint = mowing.note || '';
+    if (mowing.startsIn > 0) {
+        hint = `Går i gang om ${mowing.startsIn} sekunder. Hold afstand!`;
+    } else if (mowingNow && locked) {
+        hint = 'Kører uden at klippe, fordi kniven er låst.';
+    } else if (data.state === 'IDLE' && locked && !hint) {
+        hint = 'Kniven er låst. Lås den op under Manuel Kontrol, hvis der skal klippes.';
+    }
+    document.getElementById('mowingHint').textContent = hint;
+    document.getElementById('btnStart').textContent = mowing.paused ? 'Fortsæt' : 'Start';
+
+    const minutes = Math.floor(mowing.seconds / 60);
+    document.getElementById('mowingProgress').style.width = `${mowing.percent}%`;
+    document.getElementById('mowingRow').textContent = mowing.active ? `${mowing.row} af ${mowing.rows}` : '-';
+    document.getElementById('mowingPass').textContent = mowing.active ? `${mowing.pass} af ${mowing.passes}` : '-';
+    document.getElementById('mowingArea').textContent = `ca. ${mowing.areaM2.toFixed(0)} m²`;
+    document.getElementById('mowingTime').textContent = `${minutes}:${(mowing.seconds % 60).toString().padStart(2, '0')}`;
+    document.getElementById('tripDistance').textContent = Math.abs(Math.round(data.tripCm));
+}
+
+// Kort over klippet område
+const MAP_COLORS = { 1: '#5b6b5c', 2: '#4CAF50', 3: '#f44336' };
+let mapLoaded = false;
+let fetchingMap = false;
+
+async function fetchMap() {
+    // Hent kun igen mens kortet ændrer sig
+    if (fetchingMap || (mapLoaded && !mowingNow)) {
+        return;
+    }
+    fetchingMap = true;
+    try {
+        const response = await fetch('/api/map');
+        if (response.ok) {
+            drawMap(await response.json());
+            mapLoaded = true;
+        }
+    } catch(e) {
+        console.error('Error fetching map:', e);
+    } finally {
+        fetchingMap = false;
+    }
+}
+
+function drawMap(map) {
+    const canvas = document.getElementById('mapCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    if (map.rows.length === 0) {
+        ctx.fillStyle = '#888';
+        ctx.font = '16px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('Kortet tegnes, når robotten klipper', canvas.width / 2, canvas.height / 2);
+        return;
+    }
+
+    const rows = map.rows.length, cols = map.rows[0].length;
+    const size = Math.min((canvas.width - 20) / cols, (canvas.height - 20) / rows, 24);
+    const left = (canvas.width - cols * size) / 2;
+    const bottom = (canvas.height + rows * size) / 2;
+
+    map.rows.forEach((cells, row) => {
+        for (let col = 0; col < cols; col++) {
+            const color = MAP_COLORS[cells[col]];
+            if (color) {
+                ctx.fillStyle = color;
+                ctx.fillRect(left + col * size, bottom - (row + 1) * size, size + 0.5, size + 0.5);
+            }
+        }
+    });
+
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(left + (map.robot.right - map.right) / map.cell * size,
+            bottom - (map.robot.forward - map.forward) / map.cell * size, 6, 0, 2 * Math.PI);
+    ctx.fill();
+}
+
+async function handleSpeedFinish() {
+    const measured = Number(document.getElementById('measuredDistance').value);
+    try {
+        const response = await fetch('/api/calibrate/speed/finish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `measured=${measured}`
+        });
+        const data = await response.json();
+        if (response.ok) {
+            document.getElementById('cruiseSpeed').textContent = data.cruiseCmPerSec.toFixed(1);
+            addLog('info', `Farten er målt til ${data.cruiseCmPerSec.toFixed(1)} cm/s`);
+        } else {
+            addLog('error', data.error);
+        }
+    } catch(e) {
+        addLog('error', 'Farten blev ikke gemt: ' + e.message);
     }
 }
 
@@ -436,8 +572,8 @@ function drawCompass(heading) {
 
     ctx.fillText('N', centerX, centerY - radius - 10);
     ctx.fillText('S', centerX, centerY + radius + 10);
-    ctx.fillText('E', centerX + radius + 10, centerY);
-    ctx.fillText('W', centerX - radius - 10, centerY);
+    ctx.fillText('Ø', centerX + radius + 10, centerY);
+    ctx.fillText('V', centerX - radius - 10, centerY);
 
     // Draw heading arrow
     const headingRad = (heading - 90) * Math.PI / 180;
@@ -516,6 +652,12 @@ function showSettings(data) {
     document.getElementById('rowWidth').value = data.rowWidth;
     document.getElementById('motorSpeed').value = data.motorCruiseSpeed;
     document.getElementById('motorSpeedValue').textContent = data.motorCruiseSpeed;
+    document.getElementById('fieldLength').value = data.fieldLength / 100;
+    document.getElementById('fieldWidth').value = data.fieldWidth / 100;
+    document.getElementById('fieldLeft').value = String(data.fieldLeft);
+    document.getElementById('crossPass').checked = data.crossPass;
+    document.getElementById('maxMinutes').value = data.maxMinutes;
+    document.getElementById('cruiseSpeed').textContent = data.cruiseCmPerSec.toFixed(1);
 }
 
 async function loadSettings() {
@@ -534,7 +676,12 @@ async function handleSaveSettings() {
     const body = {
         obstacleThreshold: Number(document.getElementById('obstacleThreshold').value),
         rowWidth: Number(document.getElementById('rowWidth').value),
-        motorCruiseSpeed: Number(document.getElementById('motorSpeed').value)
+        motorCruiseSpeed: Number(document.getElementById('motorSpeed').value),
+        fieldLength: Math.round(Number(document.getElementById('fieldLength').value) * 100),
+        fieldWidth: Math.round(Number(document.getElementById('fieldWidth').value) * 100),
+        fieldLeft: document.getElementById('fieldLeft').value === 'true',
+        crossPass: document.getElementById('crossPass').checked,
+        maxMinutes: Number(document.getElementById('maxMinutes').value)
     };
 
     try {
@@ -689,7 +836,7 @@ function showBlade(cutting) {
 // Keyboard Control Handler
 function handleKeyboardControl(event) {
     // Prevent keyboard control if typing in an input field
-    if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
+    if (event.target.tagName === 'INPUT' || event.target.tagName === 'SELECT' || event.target.tagName === 'TEXTAREA') {
         return;
     }
 
