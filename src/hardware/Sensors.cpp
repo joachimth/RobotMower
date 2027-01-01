@@ -7,6 +7,12 @@ Sensors::Sensors() {
     rightDistance = 0.0;
     lastUpdate = 0;
     nextSensor = 0;
+    for (int i = 0; i < 3; i++) {
+        historyIndex[i] = 0;
+        for (int j = 0; j < 3; j++) {
+            history[i][j] = ULTRASONIC_MAX_DISTANCE;
+        }
+    }
     sensorsInitialized = false;
 }
 
@@ -50,13 +56,13 @@ void Sensors::update() {
 
     switch (nextSensor) {
         case 0:
-            leftDistance = measureDistance(SENSOR_LEFT_TRIG, SENSOR_LEFT_ECHO);
+            leftDistance = filtered(0, measureDistance(SENSOR_LEFT_TRIG, SENSOR_LEFT_ECHO));
             break;
         case 1:
-            middleDistance = measureDistance(SENSOR_MIDDLE_TRIG, SENSOR_MIDDLE_ECHO);
+            middleDistance = filtered(1, measureDistance(SENSOR_MIDDLE_TRIG, SENSOR_MIDDLE_ECHO));
             break;
         default:
-            rightDistance = measureDistance(SENSOR_RIGHT_TRIG, SENSOR_RIGHT_ECHO);
+            rightDistance = filtered(2, measureDistance(SENSOR_RIGHT_TRIG, SENSOR_RIGHT_ECHO));
             break;
     }
     nextSensor = (nextSensor + 1) % 3;
@@ -69,6 +75,13 @@ void Sensors::update() {
         updateCount = 0;
     }
     #endif
+}
+
+float Sensors::filtered(uint8_t sensor, float distance) {
+    float* h = history[sensor];
+    h[historyIndex[sensor]] = distance;
+    historyIndex[sensor] = (historyIndex[sensor] + 1) % 3;
+    return max(min(h[0], h[1]), min(max(h[0], h[1]), h[2]));
 }
 
 void Sensors::updateAll() {

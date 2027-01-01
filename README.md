@@ -18,7 +18,9 @@ Upload den via web interface på `http://robot-mower.local/update` - ingen USB k
 
 ## ✨ Features
 
-- **Systematisk Klipning**: Parallelt række-mønster for effektiv plæneklipning
+- **Systematisk Klipning**: Parallelle rækker på faste linjer, og bagefter på tværs
+- **Kører Uden Om**: Går uden om træer og møbler og fortsætter i samme række
+- **Live Kort**: Se hvad der er klippet, hvor langt den er, og hvor den mødte noget
 - **Forhindring Undgåelse**: 3x ultralyd sensorer til obstacle detection
 - **IMU Navigation**: MPU-6050/9250 til præcis retningsbestemmelse
 - **WiFi Manager**: Captive portal til nem WiFi setup - credentials gemmes i flash! 🆕
@@ -349,14 +351,20 @@ RobotMower/
 
 1. **Power ON**: Tænd robotten
 2. **WiFi Forbindelse**: Vent på WiFi forbindelse (se Serial Monitor)
-3. **Kalibrering**: Tryk "Calibrate" i web interface
-4. **Placering**: Sæt robotten på græsplænen
+3. **Kalibrering**: Tryk "Kalibrér" i web interface mens robotten står stille
+4. **Mål farten**: Følg "Mål farten" under Indstillinger. Robotten har ingen hjulsensorer, så rækkernes længde og afstand passer kun, når farten er målt
+5. **Plænens mål**: Skriv længde og bredde, og om plænen ligger til højre eller venstre for robotten
+6. **Rækkebredde**: Sæt den lidt mindre end knivens bredde, så rækkerne overlapper
 
 ### Start Klipning
 
 1. Åbn web interface: `http://robot-mower.local`
-2. Tryk "Start" knappen
-3. Robotten starter systematisk klipning
+2. Sæt robotten i plænens hjørne med næsen langs rækkerne
+3. Lås kniven op, og tryk "Start"
+4. Robotten venter 5 sekunder, starter kniven og går i gang
+
+Hold robotten under opsyn. Den kender kun plænens kant fra de mål du har skrevet, og positionen er anslået.
+Efter "Pause efter" (60 min) holder den pause, fordi batteriet til motorerne ikke bliver målt. Lås kniven op igen, og tryk "Fortsæt".
 
 ### Overvågning
 
@@ -425,7 +433,9 @@ Hvis du får "undefined reference" fejl under kompilering:
 
 - **Emergency Stop**: Øjeblikkelig stop af alle motorer
 - **Battery Protection**: Auto-stop ved kritisk batteri
-- **Tilt Detection**: Stop hvis robot vælter (med IMU)
+- **Tilt Detection**: Kniv og motorer stopper ved mere end 30° hældning. Et lige løft opdages ikke
+- **Startforsinkelse**: 5 sekunder fra Start til kniven og motorerne går i gang
+- **Sidder fast**: Forsøger at komme fri 3 gange og stopper derefter med en fejl
 - **Obstacle Detection**: Undgår kollisioner
 - **Safety Lock**: Klippermotor kan ikke starte utilsigtet
 - **Watchdog Timer**: Auto-reset ved system hang

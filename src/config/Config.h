@@ -118,21 +118,41 @@
 
 // Klipningsmønster
 #define MOWING_PATTERN_WIDTH        30     // Afstand mellem rækker (cm)
-#define ROW_LENGTH_MAX              500    // Maksimal række længde før drejning (cm)
+#define FIELD_LENGTH_DEFAULT        500    // Feltets længde frem fra start (cm) - ændres i web
+#define FIELD_WIDTH_DEFAULT         500    // Feltets bredde til siden (cm) - ændres i web
+#define FIELD_SIZE_MAX              3000   // Største længde/bredde (cm)
 #define TURN_ANGLE                  90.0   // Drejnings vinkel (grader)
-#define TURN_DURATION               2000   // Estimeret tid for 90° drejning (ms)
 
 // Bevægelse
-#define BACKUP_DISTANCE             30     // Afstand at bakke ved forhindring (cm)
-#define BACKUP_DURATION             1500   // Tid at bakke (ms)
-#define MIN_TURNING_RADIUS          50     // Minimum drejnings radius (cm)
 
 // Path planning
-#define ESTIMATED_CRUISE_SPEED      20.0   // Anslået fart ved MOTOR_CRUISE_SPEED (cm/s) - mål og justér
-#define ESTIMATED_SLOW_SPEED        15.0   // Anslået fart ved MOTOR_SLOW_SPEED (cm/s) - mål og justér
-#define TURN_TIMEOUT                20000  // Maks tid for en vending (ms)
-#define PATH_UPDATE_INTERVAL        200    // Path planner opdaterings interval (ms)
-#define MAX_ROWS                    50     // Maksimalt antal rækker i mønster
+#define ESTIMATED_CRUISE_SPEED      20.0   // Anslået fart ved MOTOR_CRUISE_SPEED (cm/s) - måles i web
+#define TURN_TIMEOUT                60000  // Maks tid for en vending, inkl. forsøg på at komme fri (ms)
+#define ROW_TIME_MAX                240000 // Maks tid i en række (ms)
+
+// Linjefølgning: robotten styres tilbage mod rækkens linje
+#define LINE_GAIN                   1.0    // Grader pr. cm afvigelse
+#define LINE_ANGLE_MAX              30.0   // Største vinkel ind mod linjen (grader)
+#define PIVOT_ERROR                 45.0   // Drej på stedet hvis kursen er mere forkert (grader)
+
+// Kørsel uden om forhindringer
+#define BYPASS_BACKUP               25     // Bak så langt (cm)
+#define BYPASS_SIDE                 50     // Kør så langt til siden (cm)
+#define BYPASS_PASS                 90     // Kør så langt forbi punktet hvor forhindringen blev set (cm)
+#define BYPASS_ATTEMPTS             3      // Herefter regnes den for en kant, og rækken slutter
+#define EDGE_MARGIN                 60     // Forhindring så tæt på en kendt kant er kanten (cm)
+#define ROBOT_FRONT                 20     // Fra robottens midte til sensorerne (cm)
+
+// Sidder fast
+#define STUCK_TURN_TIME             3000   // Uden fremgang i en drejning så længe = sidder fast (ms)
+#define STUCK_TURN_DEGREES          8.0    // Mindste fremgang i den tid (grader)
+#define STUCK_DRIVE_TIME            4000   // Skæv kurs så længe under ligekørsel = sidder fast (ms)
+#define STUCK_DRIVE_DEGREES         20.0   // Kursfejl der tæller som skæv (grader)
+#define STUCK_ATTEMPTS              3      // Forsøg på at komme fri før fejl
+
+// Gyroen nulstilles ved at holde stille, ellers vrider mønsteret sig med tiden
+#define GYRO_REST_INTERVAL          120000 // Tid mellem nulstillinger under klipning (ms)
+#define GYRO_REST_TIME              3500   // Så længe holdes stille (ms)
 
 // ============================================================================
 // TIMING KONSTANTER
@@ -223,15 +243,16 @@
 
 #define STATE_TIMEOUT               300000 // Max tid i en state (5 minutter)
 #define CALIBRATION_TIMEOUT         30000  // Kalibrerings timeout (30 sekunder)
-#define MOWING_SESSION_MAX          3600000 // Max klipnings session (1 time)
+#define MOWING_MAX_MINUTES          60     // Pause efter så lang klipning - ændres i web
+#define MOWING_START_DELAY          5000   // Hold stille så længe efter Start, så folk kan gå væk (ms)
+#define BLADE_SPINUP_TIME           1500   // Lad kniven nå op i fart før robotten kører (ms)
 
 // ============================================================================
 // SIKKERHED KONSTANTER
 // ============================================================================
 
 #define EMERGENCY_STOP_ENABLED      false  // Aktiver emergency stop
-#define AUTO_STOP_ON_TILT           false  // Stop hvis robotten vælter
-#define TILT_ANGLE_THRESHOLD        30.0   // Maksimal hældnings vinkel (grader)
+#define TILT_ANGLE_THRESHOLD        30.0   // Kniv og motorer stopper ved større hældning (grader)
 #define OBSTACLE_STOP_DISTANCE      10     // Stop afstand ved forhindring (cm)
 
 // ============================================================================

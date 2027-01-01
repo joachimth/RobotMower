@@ -25,6 +25,7 @@ Returnerer nuværende robot status.
   "error": "",
   "timeInState": 45230,
   "battery": {
+    "available": true,
     "voltage": 12.1,
     "percentage": 85,
     "isLow": false,
@@ -53,6 +54,20 @@ Returnerer nuværende robot status.
     "running": true,
     "safetyLocked": false
   },
+  "mowing": {
+    "active": true,
+    "paused": false,
+    "startsIn": 0,
+    "percent": 42,
+    "row": 6,
+    "rows": 13,
+    "pass": 1,
+    "passes": 2,
+    "areaM2": 11.2,
+    "seconds": 540,
+    "note": ""
+  },
+  "tripCm": 0,
   "uptime": 3600000,
   "freeHeap": 234567
 }
@@ -186,9 +201,47 @@ Henter nuværende indstillinger.
   "obstacleThreshold": 30,
   "motorCruiseSpeed": 133,
   "rowWidth": 30,
-  "turnAngle": 90
+  "turnAngle": 90,
+  "fieldLength": 500,
+  "fieldWidth": 500,
+  "fieldLeft": false,
+  "crossPass": true,
+  "maxMinutes": 60,
+  "cruiseCmPerSec": 20
 }
 ```
+
+`fieldLength` og `fieldWidth` er plænens mål i cm set fra startpunktet (30-3000). `cruiseCmPerSec` ændres kun med fartmålingen herunder.
+
+---
+
+### POST /api/calibrate/speed/start
+
+Nulstiller den kørte strækning. Kør derefter robotten ligeud med `/api/manual/forward`.
+
+### POST /api/calibrate/speed/finish
+
+Gemmer robottens rigtige fart ud fra en afstand målt med målebånd.
+
+**Parameter (form):** `measured` - afstand i cm, mindst 50. Svarer med indstillingerne, `400` hvis målingen ikke passer, eller `409` hvis robotten kører.
+
+---
+
+### GET /api/map
+
+Kort over klippet område. Opad (`forward`) er startretningen, og 0,0 er startpunktet.
+
+```json
+{
+  "cell": 10,
+  "forward": -20,
+  "right": -20,
+  "robot": { "forward": 310, "right": 60 },
+  "rows": ["0022", "0122"]
+}
+```
+
+`cell` er cellernes størrelse i cm. `forward` og `right` er position af den første celle. Hver streng er én række celler, begyndende nederst: `0` ikke besøgt, `1` kørt uden kniv, `2` klippet, `3` forhindring.
 
 ---
 

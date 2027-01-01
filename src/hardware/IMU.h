@@ -189,6 +189,12 @@ public:
      */
     void setEncoderFusionEnabled(bool enabled);
 
+    /**
+     * Fortæl om robotten holder stille. I ro måles gyroens nulpunkt løbende,
+     * så retningen ikke driver når temperaturen ændrer sig.
+     */
+    void setStationary(bool stationary);
+
 private:
     // ========== I2C Kommunikation ==========
     bool writeRegister(uint8_t addr, uint8_t reg, uint8_t value);
@@ -264,6 +270,10 @@ private:
     bool _magnetometerAvailable;
     bool _magCalibrated;
     float _headingOffset;
+    bool _stationary;
+    float _restTime;              // Sekunder i ro
+    float _sinceRest;             // Sekunder i bevægelse siden nulpunktet sidst blev målt
+    float _driftTime;             // _sinceRest da den nuværende måling begyndte
 
     // ========== Magnetometer Kalibrering State ==========
     bool _magCalibrating;
@@ -279,7 +289,10 @@ private:
     float _encoderConfidence;
 
     // ========== Konstanter ==========
-    static constexpr float TILT_THRESHOLD = 45.0f;  // Grader
+    static constexpr float TILT_THRESHOLD = TILT_ANGLE_THRESHOLD;  // Grader
+    static constexpr float REST_MAX_RATE = 0.01f;   // rad/s, hurtigere = robotten bliver drejet
+    static constexpr float REST_SETTLE = 0.5f;      // Sekunder i ro før nulpunktet måles
+    static constexpr float REST_TIME_CONST = 0.7f;  // Sekunder
 };
 
 #endif // IMU_H

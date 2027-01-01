@@ -31,12 +31,6 @@ public:
     void reset();
 
     /**
-     * Registrér side og bevægelse. Kaldes så ofte som muligt, også mens en
-     * manøvre venter, så vagten ved hvordan kablet blev krydset.
-     */
-    void observe(PerimeterState state);
-
-    /**
      * Kør vagten. Blokerer ikke.
      * @param obstacleAhead Der kan ikke køres fremad
      */
@@ -49,6 +43,7 @@ private:
     enum Motion { MOTION_NONE, MOTION_FORWARD, MOTION_BACKWARD, MOTION_LEFT, MOTION_RIGHT };
 
     Motion currentMotion() const;
+    void observe(PerimeterState state);
     bool headingInward() const;
     void startRecovery();
     PerimeterGuardAction recover(PerimeterState state, bool obstacleAhead);

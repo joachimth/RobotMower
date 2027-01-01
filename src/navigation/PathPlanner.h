@@ -6,159 +6,139 @@
 #include "../system/Logger.h"
 
 /**
- * PathPlanner klasse - Planlægger systematisk klipningsmønster
+ * PathPlanner klasse - Planlægger rækkerne i et rektangulært felt
  *
- * Denne klasse implementerer et parallelt række-mønster for
- * systematisk plæneklipning.
+ * Robotten sættes i feltets ene hjørne med næsen langs rækkerne. Række 0 går
+ * ligeud fra startpunktet, og de næste ligger på linjer med én rækkebreddes
+ * afstand. Da hver række har en fast linje, lægger små fejl sig ikke sammen.
+ *
+ *   ^   |   ^
+ *   |   v   |
+ *   0   1   2      (feltet til højre)
+ *
+ * Med krydsklip køres feltet bagefter igennem på tværs fra slutpunktet.
+ *
+ * "Langs" (along) er afstand i række 0's retning, "side" er afstand mod de
+ * næste rækker. Begge i cm fra hjørnet.
  */
 class PathPlanner {
 public:
-    /**
-     * Constructor
-     */
     PathPlanner();
 
-    /**
-     * Initialiserer path planner
-     * @return true hvis succesfuld, false ved fejl
-     */
     bool begin();
 
     /**
-     * Starter nyt klipningsmønster
-     * @param startHeading Robottens retning ved start. Rækkerne lægges langs den.
+     * Start et nyt mønster med startpunkt i position 0,0
+     * @param startHeading Retning for første række (grader)
      */
     void startNewPattern(float startHeading);
 
     /**
-     * Går til næste række i mønsteret
+     * Opdatér med robottens anslåede position (cm, se Odometry).
+     * Kaldes løbende i alle tilstande under klipning.
      */
-    void nextRow();
+    void update(float x, float y);
 
-    /**
-     * Tjek om robot skal dreje
-     * @return true hvis det er tid til at dreje
-     */
+    /** Skal rækken slutte nu? */
     bool shouldTurn();
 
-    /**
-     * Hent drejningsretning
-     * @return LEFT eller RIGHT
-     */
-    Direction getTurnDirection();
+    /** Retning robotten skal styre for at ramme og følge rækkens linje (grader) */
+    float getSteerHeading();
 
-    /**
-     * Hent target heading for nuværende række
-     * @return Heading i grader (0-360)
-     */
+    /** Rækkens egen retning (grader) */
     float getTargetHeading();
 
-    /**
-     * Tjek om mønster er komplet
-     * @return true hvis alle rækker er færdige
-     */
-    bool isPatternComplete();
+    /** Retning mod de næste rækker (grader) */
+    float getSideHeading();
 
-    /**
-     * Sæt række bredde
-     * @param width Bredde mellem rækker i cm
-     */
-    void setRowWidth(float width);
+    /** Hvilken vej drejes ved enden af rækken */
+    Direction getTurnDirection();
 
-    /**
-     * Hent afstand mellem rækker i cm
-     */
-    float getRowWidth() const { return rowWidth; }
-
-    /**
-     * Hent nuværende række nummer
-     * @return Række nummer (0-baseret)
-     */
-    int getCurrentRow();
-
-    /**
-     * Hent total antal rækker
-     * @return Antal rækker i mønster
-     */
-    int getTotalRows();
-
-    /**
-     * Nulstil path planner
-     */
-    void reset();
-
-    /**
-     * Opdater path planner state
-     */
-    void update();
-
-    /**
-     * Marker at drejning er startet
-     */
     void startTurn();
-
-    /**
-     * Marker at drejning er færdig
-     */
-    void completeTurn();
-
-    /**
-     * Tjek om der drejes i øjeblikket
-     * @return true hvis drejer
-     */
     bool isTurning();
 
+    /** Afstand til den næste rækkes linje, negativ når den er passeret (cm) */
+    float getDistanceToNextRow();
+
     /**
-     * Tjek om et mønster er i gang
+     * Vendingen er nået til den næste række.
+     * @param blocked true hvis robotten ikke kunne komme til siden
      */
+    void nextRow(bool blocked = false);
+
+    /** Fremgang i rækkens retning (cm). Kun forskelle har betydning. */
+    float getProgress();
+
+    /** Afstand til rækkens planlagte ende (cm) */
+    float getRemaining();
+
+    /** Rækken slutter her, fordi der er en kant (væg, hæk, hegn) */
+    void edgeFound();
+
+    /** Er robotten tæt på et sted, hvor der før blev fundet en kant? */
+    bool isNearKnownEdge();
+
+    /** Hvor langt er der til feltets grænse i den retning (cm)? right set i kørselsretningen */
+    float getRoomToSide(bool right);
+
+    /** Er den side af rækken (set i kørselsretningen) allerede klippet? */
+    bool isMownSide(bool right);
+
+    bool isPatternComplete();
     bool isActive() const { return patternActive; }
 
-    /**
-     * Signalerer at perimeter grænse er nået
-     * Afslutter nuværende række og forbereder drejning
-     */
+    bool isLastRow() const { return currentRow + 1 >= totalRows; }
+    int getCurrentRow() const { return currentRow; }
+    int getTotalRows() const { return totalRows; }
+    int getPass() const { return pass; }
+    int getTotalPasses() const { return totalPasses; }
+
+    /** Samlet fremgang i mønsteret (0-100) */
+    int getPercent();
+
+    /** Position i forhold til startpunkt og startretning (cm) */
+    float getMapForward() const { return mapForward; }
+    float getMapRight() const { return mapRight; }
+    float getMapHeading() const { return startHeading; }
+
+    void reset();
+
+    // Perimeter kabel
     void perimeterReached();
-
-    /**
-     * Hent om perimeter afsluttede sidste række
-     * @return true hvis perimeter stoppede rækken
-     */
     bool wasPerimeterTriggered();
-
-    /**
-     * Nulstil perimeter trigger flag
-     */
     void clearPerimeterTrigger();
 
 private:
-    /**
-     * Beregner target heading for næste række
-     */
-    void calculateNextHeading();
+    bool startCrossPass();
+    bool isForwardRow() const { return currentRow % 2 == 0; }
 
-    // Mønster parametre
-    float rowWidth;           // Afstand mellem rækker (cm)
-    int currentRow;           // Nuværende række nummer
-    int totalRows;            // Total antal rækker
-    float baseHeading;        // Retning for første række
-    float targetHeading;      // Target heading for nuværende række
+    // Feltet i denne omgang
+    float baseHeading;        // Retning for række 0
+    float originX, originY;   // Hjørnet
+    int sideSign;             // 1 = næste række ligger til højre for baseHeading, -1 = venstre
+    float rowLength;
+    float rowWidth;
+    float rowLine;            // Linjen robotten følger nu (side, cm)
+    int totalRows;
 
-    // Drejnings håndtering
-    bool turningRight;        // true = drejer til højre, false = venstre
-    bool turning;             // true hvis drejer i øjeblikket
-    Direction nextTurnDir;    // Næste drejnings retning
+    // Hvor er vi
+    int pass, totalPasses;
+    int currentRow;
+    float posX, posY;
+    float along, side;
+    float mapForward, mapRight;
+    float startHeading;
+    float minAlong, maxAlong;       // Ender der faktisk er nået
+    float knownEdge[2];             // Kanter fundet i rækkernes to retninger
+    bool hasKnownEdge[2];
+    int blockedShifts;              // Vendinger i træk uden plads til siden
 
-    // Distance tracking
-    float distanceTraveled;   // Afstand kørt i nuværende række
-    unsigned long rowDriveTime;  // Tid kørt i rækken (ms), uden pauser og undvigelser
+    unsigned long rowTime;          // Tid i rækken (ms)
     unsigned long lastUpdateTime;
-
-    // State
+    bool turning;
     bool patternActive;
     bool initialized;
-
-    // Perimeter integration
-    bool perimeterTriggered;  // true hvis perimeter stoppede sidste række
+    bool perimeterTriggered;
 };
 
 #endif // PATH_PLANNER_H

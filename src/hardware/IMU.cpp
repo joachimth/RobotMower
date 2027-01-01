@@ -1,5 +1,6 @@
 #include "IMU.h"
 #include <math.h>
+#include <algorithm>
 
 // NVS namespace for IMU kalibrering
 static const char* NVS_NAMESPACE = "imu_cal";
@@ -23,6 +24,10 @@ IMU::IMU()
       _magnetometerAvailable(false),
       _magCalibrated(false),
       _headingOffset(0),
+      _stationary(false),
+      _restTime(0),
+      _sinceRest(0),
+      _driftTime(0),
       _magCalibrating(false),
       _magCalStartTime(0),
       _magCalDuration(0),
@@ -250,6 +255,8 @@ bool IMU::calibrateGyro(uint16_t samples) {
         _heading = 0;
         _headingOffset = 0;
         _headingValid = false;
+        _sinceRest = 0;
+        _driftTime = 0;
         return true;
     }
 
@@ -273,6 +280,10 @@ void IMU::setMagCalibration(float biasX, float biasY, float biasZ,
 void IMU::setDeclination(float declDeg) {
     _declination = declDeg * PI / 180.0f;
     Serial.printf("[IMU] Magnetic declination set: %.1f degrees\n", declDeg);
+}
+
+void IMU::setStationary(bool stationary) {
+    _stationary = stationary;
 }
 
 void IMU::setAlpha(float alpha) {
@@ -312,6 +323,28 @@ bool IMU::update() {
 
     // Anvend gyro bias korrektion
     float gz = _gz - _gyroBiasZ;
+
+    // I ro er al rotation fejl i nulpunktet: mål den, og hold retningen fast
+    if (_stationary && _gyroCalibrated && fabsf(gz) < REST_MAX_RATE) {
+        _restTime += dt;
+        if (_restTime > REST_SETTLE) {
+            if (_sinceRest > 0) {
+                _driftTime = _sinceRest;
+                _sinceRest = 0;
+            }
+            float change = gz * std::min(dt / REST_TIME_CONST, 1.0f);
+            _gyroBiasZ += change;
+            // Nulpunktet flyttede sig jævnt siden sidst, så retningen har i
+            // gennemsnit drevet med den halve ændring. Ret det med tilbagevirkende kraft.
+            if (!(_magnetometerAvailable && _magCalibrated)) {
+                _heading = wrapAngle(_heading + change * _driftTime / 2.0f);
+            }
+            gz = 0;
+        }
+    } else {
+        _restTime = 0;
+        _sinceRest += dt;
+    }
 
     // Low-pass filter på accelerometer
     _axLPF = _axLPF + _accAlpha * (_ax - _axLPF);

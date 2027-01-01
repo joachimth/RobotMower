@@ -1,184 +1,230 @@
 #include "PathPlanner.h"
 #include "../system/Settings.h"
+#include "../utils/Math.h"
 
 PathPlanner::PathPlanner() {
-    rowWidth = MOWING_PATTERN_WIDTH;
-    currentRow = 0;
-    totalRows = MAX_ROWS;
-    baseHeading = 0.0;
-    targetHeading = 0.0;
-    turningRight = true;
-    turning = false;
-    nextTurnDir = RIGHT;
-    distanceTraveled = 0.0;
-    rowDriveTime = 0;
-    lastUpdateTime = 0;
-    patternActive = false;
     initialized = false;
-    perimeterTriggered = false;
+    startHeading = 0;
+    reset();
 }
 
 bool PathPlanner::begin() {
     reset();
     initialized = true;
-
     Logger::info("PathPlanner initialized");
-
     return true;
 }
 
-void PathPlanner::startNewPattern(float startHeading) {
+void PathPlanner::reset() {
+    baseHeading = 0;
+    originX = originY = 0;
+    sideSign = 1;
+    rowLength = FIELD_LENGTH_DEFAULT;
+    rowWidth = MOWING_PATTERN_WIDTH;
+    totalRows = 1;
+    pass = 1;
+    totalPasses = 1;
+    currentRow = 0;
+    rowLine = 0;
+    posX = posY = 0;
+    along = side = 0;
+    mapForward = mapRight = 0;
+    minAlong = maxAlong = 0;
+    hasKnownEdge[0] = hasKnownEdge[1] = false;
+    knownEdge[0] = knownEdge[1] = 0;
+    blockedShifts = 0;
+    rowTime = 0;
+    lastUpdateTime = 0;
+    turning = false;
+    patternActive = false;
+    perimeterTriggered = false;
+}
+
+void PathPlanner::startNewPattern(float heading) {
     if (!initialized) {
         return;
     }
 
     reset();
-    baseHeading = startHeading;
-    targetHeading = startHeading;
+    startHeading = baseHeading = MowerMath::normalizeAngle(heading);
+    sideSign = settings.fieldLeft ? -1 : 1;
+    rowLength = settings.fieldLength;
     rowWidth = settings.rowWidth;
+    totalRows = max(1, (int)lroundf(settings.fieldWidth / rowWidth));
+    totalPasses = (settings.crossPass && totalRows > 1) ? 2 : 1;
+    rowTime = 0;
     patternActive = true;
-    rowDriveTime = 0;
 
-    Logger::info("Starting new mowing pattern");
-    Logger::info("Row width: " + String(rowWidth) + " cm");
+    Logger::info("New mowing pattern: " + String(totalRows) + " rows of " + String((int)rowLength) + " cm");
 }
 
-void PathPlanner::nextRow() {
-    if (!patternActive) {
-        return;
+void PathPlanner::update(float x, float y) {
+    posX = x;
+    posY = y;
+
+    // Kaldes ikke under pause, så et ophold tælles ikke med
+    unsigned long now = millis();
+    if (now - lastUpdateTime < 500) {
+        rowTime += now - lastUpdateTime;
+    }
+    lastUpdateTime = now;
+
+    float h = baseHeading * PI / 180.0f;
+    float dx = x - originX, dy = y - originY;
+    along = dx * sinf(h) + dy * cosf(h);
+    side = (dx * cosf(h) - dy * sinf(h)) * sideSign;
+    if (patternActive) {
+        minAlong = min(minAlong, along);
+        maxAlong = max(maxAlong, along);
     }
 
-    currentRow++;
-    distanceTraveled = 0.0;
-    rowDriveTime = 0;
-
-    // Alternér drejningsretning
-    turningRight = !turningRight;
-    nextTurnDir = turningRight ? RIGHT : LEFT;
-
-    // Beregn ny heading
-    calculateNextHeading();
-
-    Logger::info("Moving to row " + String(currentRow) + " - Heading: " + String(targetHeading));
-
-    if (currentRow >= totalRows) {
-        Logger::info("Pattern complete!");
-        patternActive = false;
-    }
+    float s = startHeading * PI / 180.0f;
+    mapForward = x * sinf(s) + y * cosf(s);
+    mapRight = x * cosf(s) - y * sinf(s);
 }
 
 bool PathPlanner::shouldTurn() {
     if (!patternActive || turning) {
         return false;
     }
-
-    // Drej straks hvis perimeter er nået
-    if (perimeterTriggered) {
-        Logger::info("Turn triggered by perimeter boundary");
-        return true;
-    }
-
-    // Drej når vi har kørt længde nok eller efter max tid
-    if (distanceTraveled >= ROW_LENGTH_MAX || rowDriveTime >= 30000) { // Max 30 sekunder per række
-        return true;
-    }
-
-    return false;
-}
-
-Direction PathPlanner::getTurnDirection() {
-    return nextTurnDir;
+    return perimeterTriggered || getRemaining() <= 0 || rowTime > ROW_TIME_MAX;
 }
 
 float PathPlanner::getTargetHeading() {
-    return targetHeading;
+    return MowerMath::normalizeAngle(isForwardRow() ? baseHeading : baseHeading + 180.0f);
 }
 
-bool PathPlanner::isPatternComplete() {
-    return (currentRow >= totalRows || !patternActive);
+float PathPlanner::getSideHeading() {
+    return MowerMath::normalizeAngle(baseHeading + TURN_ANGLE * sideSign);
 }
 
-void PathPlanner::setRowWidth(float width) {
-    rowWidth = width;
-    Logger::info("Row width set to: " + String(width) + " cm");
+float PathPlanner::getSteerHeading() {
+    // Positiv = robotten er til højre for linjen, set i kørselsretningen
+    float offset = (side - rowLine) * sideSign * (isForwardRow() ? 1 : -1);
+    float correction = constrain(offset * (float)LINE_GAIN, -(float)LINE_ANGLE_MAX, (float)LINE_ANGLE_MAX);
+    return MowerMath::normalizeAngle(getTargetHeading() - correction);
 }
 
-int PathPlanner::getCurrentRow() {
-    return currentRow;
-}
-
-int PathPlanner::getTotalRows() {
-    return totalRows;
-}
-
-void PathPlanner::reset() {
-    currentRow = 0;
-    targetHeading = 0.0;
-    turningRight = true;
-    turning = false;
-    nextTurnDir = RIGHT;
-    distanceTraveled = 0.0;
-    rowDriveTime = 0;
-    lastUpdateTime = 0;
-    patternActive = false;
-    perimeterTriggered = false;
-
-    Logger::debug("PathPlanner reset");
-}
-
-void PathPlanner::update() {
-    if (!initialized || !patternActive) {
-        return;
-    }
-
-    // Afstanden anslås ud fra tiden. Et ophold siden sidste kald betyder at
-    // robotten har undveget eller holdt pause, og tælles ikke med.
-    unsigned long now = millis();
-    unsigned long elapsed = now - lastUpdateTime;
-    if (lastUpdateTime != 0 && elapsed < 500) {
-        rowDriveTime += elapsed;
-    }
-    lastUpdateTime = now;
-
-    float speed = ESTIMATED_CRUISE_SPEED * settings.cruiseSpeed / MOTOR_CRUISE_SPEED;
-    distanceTraveled = (rowDriveTime / 1000.0) * speed;
+Direction PathPlanner::getTurnDirection() {
+    return ((sideSign > 0) == isForwardRow()) ? RIGHT : LEFT;
 }
 
 void PathPlanner::startTurn() {
     turning = true;
-    Logger::debug("Turn started - Direction: " + String(nextTurnDir == RIGHT ? "RIGHT" : "LEFT"));
-}
-
-void PathPlanner::completeTurn() {
-    turning = false;
-    Logger::debug("Turn completed");
 }
 
 bool PathPlanner::isTurning() {
     return turning;
 }
 
-void PathPlanner::calculateNextHeading() {
-    // Beregn ny heading baseret på drejningsretning
-    // Efter hver række drejer vi 180 grader (90° + fremad + 90°)
+float PathPlanner::getDistanceToNextRow() {
+    return (currentRow + 1) * rowWidth - side;
+}
 
-    if (currentRow % 2 == 0) {
-        // Lige rækker - kør i én retning
-        targetHeading = baseHeading;
-    } else {
-        // Ulige rækker - kør i modsat retning
-        targetHeading = fmodf(baseHeading + 180.0f, 360.0f);
+void PathPlanner::nextRow(bool blocked) {
+    if (!patternActive) {
+        return;
     }
+
+    turning = false;
+    perimeterTriggered = false;
+    rowTime = 0;
+    blockedShifts = blocked ? blockedShifts + 1 : 0;
+
+    // Spærret i begge ender af feltet: det er ikke en enkelt ting, men sidekanten
+    bool sideEdge = blockedShifts >= 2;
+    if (sideEdge) {
+        Logger::info("Side edge reached after row " + String(currentRow));
+    }
+
+    if (sideEdge || currentRow + 1 >= totalRows) {
+        if (pass >= totalPasses || !startCrossPass()) {
+            Logger::info("Pattern complete!");
+            patternActive = false;
+        }
+        return;
+    }
+
+    currentRow++;
+    // Kunne robotten ikke komme helt over, så følg linjen hvor den er
+    rowLine = blocked ? side : currentRow * rowWidth;
+    Logger::info("Row " + String(currentRow + 1) + " of " + String(totalRows));
+}
+
+bool PathPlanner::startCrossPass() {
+    // Begynd hvor robotten er, og kør på tværs tilbage gennem det klippede
+    bool atFarEnd = along > (minAlong + maxAlong) / 2;
+    float span = atFarEnd ? along - minAlong : maxAlong - along;
+    float length = side;
+    int rows = (int)lroundf(span / rowWidth) + 1;
+    if (length < rowWidth * 2 || rows < 2) {
+        return false;
+    }
+
+    baseHeading = MowerMath::normalizeAngle(baseHeading - 90.0f * sideSign);
+    sideSign = atFarEnd ? -sideSign : sideSign;
+    originX = posX;
+    originY = posY;
+    rowLength = length;
+    totalRows = rows;
+    currentRow = 0;
+    rowLine = 0;
+    pass++;
+    blockedShifts = 0;
+    hasKnownEdge[0] = hasKnownEdge[1] = false;
+    along = side = minAlong = maxAlong = 0;
+
+    Logger::info("Cross pass: " + String(totalRows) + " rows of " + String((int)rowLength) + " cm");
+    return true;
+}
+
+float PathPlanner::getProgress() {
+    return isForwardRow() ? along : -along;
+}
+
+float PathPlanner::getRemaining() {
+    return isForwardRow() ? rowLength - along : along;
+}
+
+void PathPlanner::edgeFound() {
+    int end = isForwardRow() ? 0 : 1;
+    knownEdge[end] = along;
+    hasKnownEdge[end] = true;
+}
+
+bool PathPlanner::isNearKnownEdge() {
+    int end = isForwardRow() ? 0 : 1;
+    return hasKnownEdge[end] && fabsf(along - knownEdge[end]) < EDGE_MARGIN;
+}
+
+float PathPlanner::getRoomToSide(bool right) {
+    bool towardNextRows = right == (getTurnDirection() == RIGHT);
+    return towardNextRows ? (totalRows - 1) * rowWidth - side : side;
+}
+
+bool PathPlanner::isMownSide(bool right) {
+    return pass > 1 || right != (getTurnDirection() == RIGHT);
+}
+
+bool PathPlanner::isPatternComplete() {
+    return !patternActive;
+}
+
+int PathPlanner::getPercent() {
+    if (!patternActive) {
+        return 0;
+    }
+    float row = turning ? 1.0f : constrain(1.0f - getRemaining() / rowLength, 0.0f, 1.0f);
+    float inPass = (currentRow + row) / totalRows;
+    return (int)((pass - 1 + inPass) / totalPasses * 100.0f);
 }
 
 void PathPlanner::perimeterReached() {
     if (!patternActive) {
         return;
     }
-
     perimeterTriggered = true;
     Logger::info("Perimeter boundary reached - ending row " + String(currentRow));
-    Logger::debug("Distance traveled in row: " + String(distanceTraveled) + " cm");
 }
 
 bool PathPlanner::wasPerimeterTriggered() {

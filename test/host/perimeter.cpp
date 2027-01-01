@@ -6,8 +6,10 @@
 #include "../../src/hardware/PerimeterReceiver.h"
 #include "../../src/hardware/AnalogSampler.h"
 #include "../../src/navigation/Movement.h"
+#include "../../src/navigation/MowingNavigator.h"
 #include "../../src/navigation/PerimeterFollower.h"
 #include "../../src/navigation/PerimeterGuard.h"
+#include "../../src/system/Settings.h"
 #include "../../src/utils/Math.h"
 #include <memory>
 #include <random>
@@ -20,6 +22,7 @@ SerialStub Serial;
 WireStub Wire;
 AnalogSampler analogSampler;
 float AnalogSampler::readMilliVolts(int) { return 0; }
+unsigned long pulseIn(int, int, unsigned long) { return 0; } // Ingen forhindringer
 
 void Logger::begin() {}
 void Logger::debug(String) {}
@@ -78,6 +81,7 @@ static double fieldAt(Point p) {
 
 // ---- Verden: robot, sender og ADC ----
 static double trueHeading, yawRate;
+static double yawSum, yawTime; // Gyroens eget filter udjævner drejningen mellem to læsninger
 static Point robot;
 static const double WHEEL_BASE = 30.0, CM_PER_S_PER_PWM = 20.0 / 133.0;
 static bool senderOn = true;
@@ -123,6 +127,7 @@ void simAdvance(unsigned long us) {
         double right = (simPwm[MOTOR_RIGHT_RPWM] - simPwm[MOTOR_RIGHT_LPWM]) * CM_PER_S_PER_PWM * 0.95;
         yawRate = (left - right) / WHEEL_BASE * 180.0 / M_PI;
         trueHeading += yawRate * dt;
+        yawSum += yawRate * dt; yawTime += dt;
         double speed = (left + right) / 2.0, rad = trueHeading * M_PI / 180.0;
         robot.x += speed * sin(rad) * dt;
         robot.y += speed * cos(rad) * dt;
@@ -138,7 +143,10 @@ void WireStub::requestFrom(uint8_t a, uint8_t n) {
     count = n; pos = 0;
     auto be = [&](int i, double v) { int16_t r = (int16_t)lround(v); buf[i] = r >> 8; buf[i + 1] = r & 0xFF; };
     if (a == 0x68 && reg == 0x75) buf[0] = 0x71;
-    if (a == 0x68 && reg == 0x3B) { be(4, 16384); be(12, -yawRate * 131.0); }
+    if (a == 0x68 && reg == 0x3B) {
+        if (yawTime > 0) { be(12, -yawSum / yawTime * 131.0); yawSum = yawTime = 0; }
+        be(4, 16384);
+    }
 }
 
 struct Rig {
@@ -257,7 +265,7 @@ static void testGuard() {
             }
         }
         check(!failed && crossings > 20, "15 min ved fuld fart, antal kabelkryds", crossings);
-        check(r.worstCoil < 15, "  Fronten laengst uden for kablet (cm)", r.worstCoil);
+        check(r.worstCoil < COIL_AHEAD, "  Fronten laengst uden for kablet (cm)", r.worstCoil);
         check(r.worstWheels == 0, "  Hjulene laengst uden for kablet (cm)", r.worstWheels);
     }
     for (double heading : {0.0, 180.0, 135.0}) { // Baglæns og forlæns ud, også skråt
@@ -313,6 +321,59 @@ static void testGuard() {
       check(r.guard.update(r.perimeter.getState(), false) == GUARD_FAILED, "Starter ikke uden for kablet", 0); }
 }
 
+// Klip hele haven med den rigtige navigation. Feltet er sat større end haven,
+// så det kun er kablet der sætter grænsen. Samme forløb som i main.cpp.
+static void testMowing() {
+    printf("--- Klipning inden for kablet ---\n");
+    Rig r({40, 40}, 0);
+    Sensors sensors; ObstacleAvoidance obstacles; Odometry odometry; PathPlanner planner;
+    CoverageMap map; MowingNavigator nav;
+    settings.fieldLength = 1300; settings.fieldWidth = 1300; settings.crossPass = false;
+    settings.cruiseCmPerSec = 19.5;
+    sensors.begin(); obstacles.begin(); planner.begin();
+    nav.begin(&r.motors, &r.imu, &r.movement, &sensors, &obstacles, &odometry, &planner, &map);
+    r.calibrate();
+    r.worstWheels = r.worstCoil = 0;
+    nav.start();
+
+    enum { MOWING, TURNING, AVOIDING } state = MOWING;
+    bool entered = true, done = false, failed = false;
+    unsigned long begin = millis(), lastTrack = 0;
+    std::vector<char> cut(240 * 200, 0);
+    while (!done && !failed && millis() - begin < 7200000) {
+        PerimeterGuardAction action = r.guard.update(r.perimeter.getState(), false);
+        if (action == GUARD_FAILED) { failed = true; printf("      %s\n", r.guard.getFailure()); }
+        if (action == GUARD_RECOVERED) {
+            if (state == MOWING) { state = TURNING; entered = true; planner.startTurn(); }
+            else nav.boundaryHit();
+        }
+        if (action == GUARD_PASS) {
+            bool e = entered; entered = false;
+            NavResult result = state == MOWING ? nav.driveRow(e) : state == TURNING ? nav.turn(e) : nav.avoid(e);
+            if (result == NAV_ROW) { state = MOWING; entered = true; }
+            if (result == NAV_TURN) { state = TURNING; entered = true; planner.startTurn(); }
+            if (result == NAV_OBSTACLE) { state = AVOIDING; entered = true; }
+            if (result == NAV_FINISHED) done = true;
+            if (result == NAV_STUCK) { failed = true; printf("      Sidder fast\n"); }
+        }
+        r.tick();
+        if (millis() - lastTrack >= IMU_UPDATE_INTERVAL) { lastTrack = millis(); nav.track(true, true); }
+        for (int y = (robot.y - 15) / 5; y <= (robot.y + 15) / 5; y++)
+            for (int x = (robot.x - 15) / 5; x <= (robot.x + 15) / 5; x++)
+                if (x >= 0 && y >= 0 && x < 240 && y < 200 && hypot(x * 5 + 2.5 - robot.x, y * 5 + 2.5 - robot.y) < 15) cut[y * 240 + x] = 1;
+    }
+    int reachable = 0, mown = 0;
+    for (int y = 0; y < 200; y++) for (int x = 0; x < 240; x++) {
+        Point p = {x * 5 + 2.5, y * 5 + 2.5};
+        if (!insideGarden(p) || distanceToWire(p) < 40) continue; // Fronten naar kablet foerst
+        reachable++; mown += cut[y * 240 + x];
+    }
+    check(done && !failed, "Klipper L-formet have faerdig (min)", (millis() - begin) / 60000.0);
+    check(mown > 0.8 * reachable, "  Klippet af det der ligger over 40 cm fra kablet (%)", 100.0 * mown / reachable);
+    check(r.worstCoil < COIL_AHEAD, "  Fronten laengst uden for kablet (cm)", r.worstCoil);
+    check(r.worstWheels == 0, "  Hjulene laengst uden for kablet (cm)", r.worstWheels);
+}
+
 static void testFollower() {
     printf("--- Foelg kablet ---\n");
     Rig r({300, 500}, 200);
@@ -343,6 +404,7 @@ static void testFollower() {
 int main() {
     testReceiver();
     testGuard();
+    testMowing();
     testFollower();
     printf(failures ? "\n%d FEJLEDE\n" : "\nAlle bestod\n", failures);
     return failures != 0;

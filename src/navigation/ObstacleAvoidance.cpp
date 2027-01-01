@@ -4,6 +4,7 @@
 ObstacleAvoidance::ObstacleAvoidance() {
     obstacleDetected = false;
     criticalObstacle = false;
+    wideObstacle = false;
     avoidanceDirection = AVOID_LEFT;
     closestObstacleDistance = ULTRASONIC_MAX_DISTANCE;
     sensorsPtr = nullptr;
@@ -66,28 +67,21 @@ bool ObstacleAvoidance::isCriticalObstacle() {
 void ObstacleAvoidance::reset() {
     obstacleDetected = false;
     criticalObstacle = false;
+    wideObstacle = false;
     avoidanceDirection = AVOID_LEFT;
     closestObstacleDistance = ULTRASONIC_MAX_DISTANCE;
 }
 
 int ObstacleAvoidance::getRecommendedSpeed(int normalSpeed) {
-    if (!obstacleDetected) {
-        return normalSpeed;
+    // Sænk farten i god tid, så robotten kan nå at standse
+    if (closestObstacleDistance < settings.obstacleThreshold * 2) {
+        return min(normalSpeed, MOTOR_SLOW_SPEED);
     }
-
-    // Reducer hastighed baseret på afstand til forhindring
-    if (criticalObstacle) {
-        return 0; // Stop øjeblikkeligt
-    }
-
-    if (closestObstacleDistance < settings.obstacleThreshold) {
-        // Jo tættere på, jo langsommere
-        float speedFactor = closestObstacleDistance / (float)settings.obstacleThreshold;
-        speedFactor = constrain(speedFactor, 0.3, 1.0);
-        return (int)(normalSpeed * speedFactor);
-    }
-
     return normalSpeed;
+}
+
+bool ObstacleAvoidance::isWide() {
+    return wideObstacle;
 }
 
 void ObstacleAvoidance::analyzeObstacle(float left, float middle, float right) {
@@ -103,6 +97,10 @@ void ObstacleAvoidance::analyzeObstacle(float left, float middle, float right) {
 
     // Tjek for kritisk forhindring
     criticalObstacle = (closestObstacleDistance < OBSTACLE_CRITICAL_DISTANCE && closestObstacleDistance > 0);
+
+    // Ser alle tre sensorer noget, er det en væg, hæk eller et hegn
+    float wideLimit = settings.obstacleThreshold * 1.7f;
+    wideObstacle = obstacleDetected && left < wideLimit && middle < wideLimit && right < wideLimit;
 
     if (!obstacleDetected) {
         return;

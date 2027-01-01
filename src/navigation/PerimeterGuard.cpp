@@ -1,4 +1,5 @@
 #include "PerimeterGuard.h"
+#include "../system/Settings.h"
 #include "../utils/Math.h"
 
 // Spolen skal kun lige ind, når robotten kører fremad ind: resten er allerede inde
@@ -124,7 +125,8 @@ PerimeterGuardAction PerimeterGuard::recover(PerimeterState state, bool obstacle
 
     bool blocked = recoverForward && obstacleAhead;
     float margin = recoverForward ? FORWARD_MARGIN_CM : PERIMETER_BACKUP_DISTANCE;
-    unsigned long marginTime = margin / ESTIMATED_SLOW_SPEED * 1000;
+    float speed = settings.cruiseCmPerSec * MOTOR_SLOW_SPEED / MOTOR_CRUISE_SPEED;
+    unsigned long marginTime = margin / speed * 1000;
     if (recoverInside && (blocked || now - recoverInsideSince >= marginTime)) {
         movementPtr->stop();
         recovering = false;
