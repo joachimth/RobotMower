@@ -7,7 +7,10 @@
 #include "../../src/navigation/Movement.h"
 #include "../../src/navigation/MowingNavigator.h"
 #include "../../src/navigation/PathPlanner.h"
+#include "../../src/system/MowingJournal.h"
 #include "../../src/system/Settings.h"
+#include <LittleFS.h>
+#include <memory>
 #include <vector>
 
 unsigned long simMicros = 0;
@@ -213,17 +216,19 @@ struct Lawn : Rig {
     }
     void go(State next) { state = next; entered = true; }
     // Koer til moenstret er faerdigt. Feltet ligger med hjoernet 15 cm bag/venstre for start.
-    void run(double maxMinutes) {
-        nav.start();
+    // Med journal gemmes moenstret som i main.cpp, og det kan stoppes midt i det hele.
+    void run(double maxMinutes, MowingJournal* journal = nullptr, bool begin_ = true) {
+        if (begin_) { nav.start(); if (journal) journal->started(); }
         unsigned long begin = millis();
         while (state < DONE && millis() - begin < maxMinutes * 60000) {
             bool e = entered; entered = false;
             NavResult r = state == MOWING ? nav.driveRow(e) : state == TURNING ? nav.turn(e) : nav.avoid(e);
             if (r == NAV_ROW) go(MOWING);
-            else if (r == NAV_TURN) { go(TURNING); planner.startTurn(); }
+            else if (r == NAV_TURN) { go(TURNING); planner.startTurn(); if (journal) journal->save(); }
             else if (r == NAV_OBSTACLE) go(AVOIDING);
             else if (r == NAV_FINISHED) go(DONE);
             else if (r == NAV_STUCK) go(STUCK);
+            if (journal) journal->update(state == MOWING || state == TURNING, true);
             step(true);
             minClearance = std::min(minClearance, clearance());
             if (state == MOWING || state == TURNING) markCut();
@@ -351,7 +356,80 @@ static void lawnTests(bool draw) {
       check(fabs(speed - 26) < 1, "Maaling af farten, rigtig er 26 (cm/s)", speed); }
 }
 
-int main(int argc, char**) {
+// Afbryd en klipning, stil robotten paa plads og koer resten
+static void resumeTest(const char* name, double stopAfter, bool left, bool restart, double heading) {
+    trees.clear(); walls.clear(); simFlash.clear(); LittleFS.files.clear();
+    auto lawn = std::make_unique<Lawn>(600, 400, false, 0.95);
+    settings.fieldLeft = left;
+    auto journal = std::make_unique<MowingJournal>();
+    journal->begin(&lawn->planner, &lawn->map, &lawn->nav);
+    lawn->run(stopAfter, journal.get());
+    double before = lawn->map.getCutArea(), mowed = lawn->nav.getTotalTime() / 60000.0;
+    int pass = lawn->planner.getPass();
+
+    if (restart) { // Alt i hukommelsen er vaek, og robotten peger et nyt sted hen
+        auto cut = lawn->cut;
+        lawn = std::make_unique<Lawn>(600, 400, false, 0.95, heading);
+        settings.fieldLeft = left;
+        lawn->cut = cut;
+        journal = std::make_unique<MowingJournal>();
+        journal->begin(&lawn->planner, &lawn->map, &lawn->nav);
+        check(journal->hasJob() && !journal->canContinueHere(), "Genstart: klipningen huskes, robotten skal stilles paa plads", 0);
+        check(fabs(lawn->map.getCutArea() - before) < 1, "  Kortet huskes (m2)", lawn->map.getCutArea());
+    } else {
+        journal->interrupted("Robotten sidder fast");
+        check(journal->canContinueHere(), "Fejl: kan fortsaette, hvor den staar", 0);
+    }
+    MowingJournal::JobInfo info = journal->getJobInfo();
+    trueHeading = info.place.heading + 2; // Stillet lidt skaevt og 8 cm ved siden af
+    posX = info.place.right + 8; posY = info.place.forward - 8;
+    for (int i = 0; i < 50; i++) lawn->tick();
+    check(journal->resumePlaced(), name, info.row);
+    check(lawn->planner.getPass() == pass, "  Samme omgang", pass);
+    lawn->state = Lawn::MOWING; lawn->entered = true;
+    lawn->run(60, journal.get(), false);
+    journal->finished();
+    if (!left) check(lawn->coverage() > 93, "  Klippet i alt (%)", lawn->coverage());
+    check(lawn->state == Lawn::DONE && fabs(lawn->map.getCutArea() - 24) < 5, "  Faerdig, areal paa kortet, rigtigt er 24 (m2)", lawn->map.getCutArea());
+    double total = lawn->nav.getTotalTime() / 60000.0;
+    check(total > mowed && total < 23, "  Samlet tid, uafbrudt er ca. 17 (min)", total);
+    String history = journal->historyJSON();
+    check(!journal->hasJob() && history.find("\"finished\":true") != std::string::npos, "  Staar som faerdig i historikken", 0);
+}
+
+static void resumeTests() {
+    printf("--- Fortsaet en afbrudt klipning ---\n");
+    resumeTest("Genstart i foerste omgang, fortsaetter fra raekke", 4.5, false, true, 0);
+    resumeTest("Genstart i anden omgang, fortsaetter fra raekke", 12.5, false, true, 130);
+    resumeTest("Loeftet og stillet paa plads, fortsaetter fra raekke", 6, false, false, 0);
+    resumeTest("Genstart, felt til venstre, fortsaetter fra raekke", 12.5, true, true, 250);
+
+    { // Koert manuelt vaek fra det, den sad fast i, og fortsat derfra
+      simFlash.clear();
+      Lawn l(600, 400, false, 1.0); MowingJournal j; j.begin(&l.planner, &l.map, &l.nav);
+      l.run(5, &j); j.interrupted("Robotten sidder fast");
+      l.movement.holdCurrentHeading();
+      for (unsigned long end = millis() + 4000; millis() < end; l.step(false)) l.movement.driveStraight(-133);
+      l.movement.stop();
+      check(j.canContinueHere(), "Koert manuelt fri, fortsaetter derfra", 0);
+      l.go(Lawn::MOWING); l.run(60, &j, false);
+      check(l.state == Lawn::DONE && l.coverage() > 93, "  Klippet i alt (%)", l.coverage()); }
+
+    { // Et nyt moenster skubber det gamle over i historikken, og korte forsoeg springes over
+      simFlash.clear();
+      Lawn l(600, 400, false, 1.0); MowingJournal j; j.begin(&l.planner, &l.map, &l.nav);
+      l.run(3, &j); j.interrupted("Aarsag med \"citat\" og et meget langt forklarende afsnit, der skal kortes af");
+      l.go(Lawn::MOWING); l.run(0.3, &j); j.interrupted("");
+      l.nav.start(); j.started();
+      String history = j.historyJSON();
+      size_t entries = 0;
+      for (size_t at = 0; (at = history.find("startedAt", at)) != std::string::npos; at++) entries++;
+      check(entries == 1, "Ufaerdige klipninger i historikken", entries);
+      check(history.find("med \\\"citat\\\" og") != std::string::npos, "  Teksten er gyldig JSON", 0);
+      check(l.planner.isActive() && j.hasJob(), "  Den nye er i gang", 0); }
+}
+
+int main(int argc, char** argv) {
     for (int mag = 0; mag <= 1; mag++) {
         printf("--- %s ---\n", mag ? "MPU-9250 med magnetometer" : "MPU-6050, kun gyro");
         { Rig r(70, mag, 0.8); double d = r.drive(MOTOR_CRUISE_SPEED, 20); check(d < 25, "Lige frem 4 m, hojre motor 20% svagere (cm)", d); }
@@ -369,8 +447,9 @@ int main(int argc, char**) {
       p.nextRow(); check(p.getTargetHeading() == 300, "Raekke 2 koerer som raekke 0", p.getTargetHeading()); }
     { Rig r(0, false, 1.0); imuAlive = false; for (int i = 0; i < 700; i++) r.tick();
       check(!r.imu.isHealthy(), "Mistet IMU opdages", 0); }
-    lawnTests(argc > 1);
-    sensorTests(argc > 1);
+    lawnTests(argc > 1 && strcmp(argv[1], "draw") == 0);
+    resumeTests();
+    sensorTests(argc > 1 && strcmp(argv[1], "draw") == 0);
     printf(failures ? "\n%d FEJLEDE\n" : "\nAlle bestod\n", failures);
     return failures != 0;
 }

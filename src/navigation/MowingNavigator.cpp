@@ -19,7 +19,18 @@ void MowingNavigator::start() {
     odometry->resetPosition();
     planner->startNewPattern(imu->getHeading());
     map->begin(settings.fieldLength, settings.fieldWidth, settings.fieldLeft);
-    totalTime = 0;
+    resetProgress(0);
+}
+
+void MowingNavigator::resume(const PatternState& state, unsigned long mowedTime) {
+    float x, y;
+    planner->resume(state, imu->getHeading(), x, y);
+    odometry->setPosition(x, y);
+    resetProgress(mowedTime);
+}
+
+void MowingNavigator::resetProgress(unsigned long mowedTime) {
+    totalTime = mowedTime;
     sessionTime = 0;
     lastGyroRest = millis();
     attempts = 0;

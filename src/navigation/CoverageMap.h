@@ -26,11 +26,16 @@ public:
     /** Kortet som JSON. Kun den del der er brugt, én række tal pr. linje. */
     String toJSON(float robotForward, float robotRight) const;
 
+    /** Rå celler, så kortet kan gemmes. Kald begin() før og recount() efter indlæsning. */
+    static const int BYTES = SIZE * SIZE / 4;
+    uint8_t* data() { return cells; }
+    void recount();
+
 private:
     Cell get(int row, int col) const;
     void set(int row, int col, Cell value);
 
-    uint8_t cells[SIZE * SIZE / 4] = {};
+    uint8_t cells[BYTES] = {};
     int cellSize = 20;              // cm
     float originForward = 0;        // Position af celle 0,0 (cm)
     float originRight = 0;

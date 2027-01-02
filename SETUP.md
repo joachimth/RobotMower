@@ -398,7 +398,7 @@ Med PlatformIO er firmwaren `pio run -t upload`.
 
 **Via Web Interface:**
 1. Åbn browser: `http://robot-mower.local` (eller IP adressen)
-2. Klik "Kalibrér" knappen
+2. Gå til Opsætning, åbn "1. Retningssensor", og tryk "Mål nu"
 3. Hold robot stille i 5 sekunder
 4. Vent på "Calibration complete" besked
 
@@ -494,7 +494,7 @@ Når drive motorer fungerer korrekt:
 
 1. Sluk robot
 2. Tilslut klippermotor til relay
-3. Kniven er låst ved opstart. Tryk "Lås kniven op" i web interfacet lige før start. Den låses igen hver gang robotten stopper
+3. Kniven er låst ved opstart. Lad "Klip med kniven" være slået til, når du trykker Start klipning. Den låses igen hver gang robotten stopper
 4. Tænd robot
 5. Start i lille afgrænset område
 6. Hold afstand!

@@ -44,6 +44,21 @@ jobs:
       - name: 🧪 Run driving simulation
         run: test/host/run.sh
 
+      - name: 📝 Get build info
+        id: build_info
+        run: |
+          echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
+          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "version=dev-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          fi
+
+      # Gælder alle pio kald: skifter flagene, sletter PlatformIO den byggede firmware
+      - name: 🏷️ Put version into firmware
+        run: echo "PLATFORMIO_BUILD_FLAGS=-DBUILD_VERSION=${{ steps.build_info.outputs.version }}" >> $GITHUB_ENV
+
       - name: 🏗️ Build firmware
         run: |
           pio run -e esp32dev
@@ -57,17 +72,6 @@ jobs:
           cd perimeterwire_sender
           cp src/config/Credentials.h.example src/config/Credentials.h
           pio run
-
-      - name: 📝 Get build info
-        id: build_info
-        run: |
-          echo "date=$(date +'%Y-%m-%d')" >> $GITHUB_OUTPUT
-          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
-          if [[ $GITHUB_REF == refs/tags/* ]]; then
-            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          else
-            echo "version=dev-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
-          fi
 
       - name: 📦 Rename firmware with version
         run: |

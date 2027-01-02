@@ -38,6 +38,9 @@ public:
     /** Start et nyt mønster her, i den retning robotten peger */
     void start();
 
+    /** Fortsæt et gemt mønster. Robotten står på PathPlanner::getPlacement(). */
+    void resume(const PatternState& state, unsigned long mowedTime);
+
     /**
      * Opdatér position, kort og tid. Kaldes ved hver IMU opdatering.
      * @param mowing true når robotten klipper, vender eller undviger
@@ -61,6 +64,8 @@ public:
     void resetSessionTime() { sessionTime = 0; }
 
 private:
+    void resetProgress(unsigned long mowedTime);
+
     enum TurnPhase { TURN_REST, TURN_OUT, TURN_SHIFT, TURN_IN };
     enum AvoidPhase { AVOID_BACKUP, AVOID_TURN_OUT, AVOID_SIDE, AVOID_TURN_BACK, AVOID_PASS };
 

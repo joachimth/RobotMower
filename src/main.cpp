@@ -39,6 +39,7 @@
 #include "system/Logger.h"
 #include "system/Settings.h"
 #include "system/StateManager.h"
+#include "system/MowingJournal.h"
 #include "system/WiFiManager.h"
 #include "system/UpdateManager.h"
 
@@ -151,6 +152,15 @@ volatile bool patternRunning = false;
 // Hvorfor klipningen sluttede, vises i web interfacet
 const char* volatile mowingNote = "";
 
+// Hvordan næste klipning begynder. Sættes af web task'en lige før Start.
+enum StartMode {
+    START_AUTO,     // Fortsæt efter pause, ellers et nyt mønster
+    START_NEW,      // Forfra, robotten står i hjørnet
+    START_HERE,     // Fortsæt hvor robotten står
+    START_PLACED    // Fortsæt den gemte klipning, robotten er stillet på plads
+};
+volatile StartMode requestedStart = START_AUTO;
+
 // Den state der blev håndteret i forrige gennemløb
 RobotState lastHandledState = STATE_IDLE;
 
@@ -193,6 +203,7 @@ void updateMotorCurrent();
 void checkMowingTime();
 void updateSafety();
 void updateMotorBattery();
+void updateJournal();
 void checkSafetyConditions();
 bool requestManualDrive(int speed);
 #if ENABLE_PERIMETER
@@ -339,6 +350,8 @@ void loop() {
 
     // Run state machine
     runStateMachine();
+
+    updateJournal();
 
     // Update web server
     webServer.update();
@@ -497,6 +510,9 @@ void initializeWeb() {
         return;
     }
 
+    // Efter webServer.begin(), som starter filsystemet. Startes intet, huskes kun.
+    journal.begin(&pathPlanner, &coverageMap, &navigator);
+
     // Set hardware references for API
     webAPI.setHardwareReferences(&stateManager, &battery, &sensors, &imu, &motors, &cuttingMech);
 
@@ -544,6 +560,7 @@ void runStateMachine() {
     // Uden retning kan robotten hverken køre lige eller dreje korrekt
     if (stateManager.isActive() && !imu.isHealthy()) {
         Logger::error("No data from IMU - stopping. Check the I2C connection");
+        mowingNote = "Ingen data fra retningssensoren";
         stateManager.transition(currentState, STATE_IDLE);
         return; // Håndteres i næste gennemløb
     }
@@ -740,6 +757,11 @@ void handleCalibratingState() {
     static CalibrationType currentCalType = CAL_NONE;
 
     if (!calibrationStarted) {
+        // Retningen nulstilles, så et mønster i gang kun kan fortsættes ved at
+        // stille robotten på plads
+        updateJournal();
+        pathPlanner.reset();
+
         // Kalibreringen blokerer loop(), så alt skal stå stille først
         motors.stop();
         cuttingMech.stop();
@@ -806,6 +828,40 @@ void requestErrorReset() {
     errorResetRequested = true;
 }
 
+/**
+ * Start klipning (kaldes fra web). Den går i gang efter MOWING_START_DELAY.
+ * @param mode "new", "here", "placed" eller tom (fortsæt efter pause, ellers ny)
+ * @param blade Lås også kniven op
+ * @return nullptr hvis den starter, ellers en fejltekst
+ */
+const char* requestMowingStart(const String& mode, bool blade) {
+    if (stateManager.hasError()) {
+        return "Nulstil fejlen først";
+    }
+    if (safetySensors.getProblem() != nullptr) {
+        return safetySensors.getProblem();
+    }
+    if (stateManager.isActive()) {
+        return "Robotten er allerede i gang";
+    }
+    if (stateManager.getState() == STATE_CALIBRATING) {
+        return "Vent til kalibreringen er færdig";
+    }
+    if (mode == "here" && !journal.canContinueHere()) {
+        return "Robotten ved ikke længere, hvor den står. Stil den på plads";
+    }
+    if (mode == "placed" && !journal.hasJob()) {
+        return "Der er ingen klipning at fortsætte";
+    }
+
+    requestedStart = mode == "new" ? START_NEW : mode == "here" ? START_HERE :
+                     mode == "placed" ? START_PLACED : START_AUTO;
+    if (blade && !requestCuttingLock(false)) {
+        return "Kniven kan ikke låses op";
+    }
+    return stateManager.startMowing() ? nullptr : "Nulstil fejlen først";
+}
+
 // Stop alt før firmware opdatering eller genstart
 void prepareForUpdate() {
     stateManager.setState(STATE_IDLE);
@@ -833,13 +889,12 @@ void handleMowingState() {
     // Startet af brugeren, og ikke bare tilbage fra vending eller undvigelse
     if (stateJustEntered && (lastHandledState == STATE_IDLE ||
                              lastHandledState == STATE_MANUAL ||
+                             lastHandledState == STATE_RETURNING ||
                              lastHandledState == STATE_CALIBRATING)) {
         starting = true;
         patternRunning = false;
         mowingNote = "";
-        if (!stateManager.isPaused()) {
-            pathPlanner.reset(); // Et stoppet mønster må ikke kunne genoptages
-        }
+        cuttingMech.stop(); // Kan være startet manuelt
         Logger::info("Starting in " + String(MOWING_START_DELAY / 1000) + " seconds - keep clear!");
     }
 
@@ -850,13 +905,21 @@ void handleMowingState() {
         }
         starting = false;
 
-        bool resume = stateManager.takeResume() && pathPlanner.isActive();
+        bool paused = stateManager.takeResume();
+        StartMode mode = requestedStart;
+        requestedStart = START_AUTO;
+        if (mode == START_AUTO) {
+            mode = paused ? START_HERE : START_NEW;
+        }
+
+        bool resume = mode == START_HERE && journal.canContinueHere();
         if (resume) {
             Logger::info("Resuming mowing pattern");
             navigator.resetSessionTime();
-        } else {
+        } else if (mode != START_PLACED || !journal.resumePlaced()) {
             // Rækkerne lægges langs den retning robotten peger nu
             navigator.start();
+            journal.started();
         }
         patternRunning = true;
 
@@ -888,6 +951,7 @@ void handleMowingState() {
         case NAV_TURN:
             if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
                 pathPlanner.startTurn();
+                journal.save(); // Robotten holder stille her
             }
             break;
         case NAV_OBSTACLE:
@@ -923,6 +987,7 @@ void handleTurningState() {
         case NAV_FINISHED:
             Logger::info("Mowing complete! " + String(coverageMap.getCutArea(), 0) + " m2");
             mowingNote = "Feltet er færdigt";
+            journal.finished();
             stateManager.transition(STATE_TURNING, STATE_IDLE);
             break;
         case NAV_STUCK:
@@ -944,6 +1009,7 @@ void handleAvoidingState() {
         case NAV_TURN:
             if (stateManager.transition(STATE_AVOIDING, STATE_TURNING)) {
                 pathPlanner.startTurn();
+                journal.save(); // Robotten holder stille her
             }
             break;
         case NAV_STUCK:
@@ -963,6 +1029,21 @@ void checkMowingTime() {
         mowingNote = "Maks klippetid nået. Skift eller oplad batteriet, og tryk Start for at fortsætte";
         stateManager.pauseMowing();
     }
+}
+
+// Husk hvor langt klipningen nåede, uanset hvorfor den stoppede
+void updateJournal() {
+    static bool wasMowing = false;
+
+    bool mowing = stateManager.isMowing() && patternRunning;
+    journal.update(cuttingMech.isRunning(), mowing);
+
+    // Er den færdig, er mønsteret ikke længere aktivt
+    if (wasMowing && !mowing && pathPlanner.isActive()) {
+        journal.interrupted(stateManager.hasError() ? stateManager.getErrorMessage()
+                                                    : String((const char*)mowingNote));
+    }
+    wasMowing = mowing;
 }
 
 void handleErrorState() {
@@ -1086,6 +1167,7 @@ void updateBattery() {
         Logger::error("Critical battery level!");
         stateManager.handleError("Critical battery");
     } else if (battery.isLow() && stateManager.isActive()) {
+        mowingNote = "Batteriet er ved at være fladt";
         #if ENABLE_PERIMETER
         if (perimeterReceiver.hasSignal()) {
             if (state != STATE_RETURNING) {
@@ -1230,6 +1312,7 @@ void handlePerimeterBoundary() {
     pathPlanner.perimeterReached();
     if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
         pathPlanner.startTurn();
+        journal.save();
     }
     pathPlanner.clearPerimeterTrigger();
 }

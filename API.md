@@ -116,7 +116,14 @@ Returnerer nuværende robot status.
 
 ### POST /api/start
 
-Starter klipning.
+Starter klipning. Robotten holder stille i 5 sekunder, før den går i gang.
+
+**Felter (form, valgfri):**
+- `mode`: `new` (nyt mønster, robotten står i hjørnet), `here` (fortsæt, hvor den står) eller `placed`
+  (fortsæt den gemte klipning, robotten er stillet på plads). Uden `mode` fortsættes efter pause, ellers begyndes et nyt mønster.
+- `blade=1`: lås også kniven op
+
+Svarer 409 med en dansk tekst i `error`, hvis robotten ikke kan starte.
 
 **Response:**
 ```json
@@ -127,9 +134,36 @@ Starter klipning.
 
 ---
 
+### GET /api/history
+
+De seneste 20 klipninger, nyeste først, og knivens minutter siden den blev skiftet.
+
+```json
+{
+  "bladeMinutes": 734,
+  "entries": [
+    {"startedAt": 1798880400, "minutes": 17, "areaM2": 25, "percent": 100, "finished": true, "blade": true, "reason": ""}
+  ]
+}
+```
+
+`startedAt` er sekunder siden 1970, eller 0 hvis uret ikke var stillet. `reason` er tom, når brugeren selv stoppede.
+
+### POST /api/blade/replaced
+
+Nulstiller knivens minutter.
+
+### POST /api/time
+
+Stiller robottens ur. Felt: `epoch`, sekunder siden 1970. Webinterfacet gør det selv.
+
+---
+
 ### POST /api/stop
 
-Stopper klipning og går til IDLE.
+Stopper klipning og går til IDLE. Klipningen er gemt og kan fortsættes med `mode=here` eller `mode=placed`.
+Findes der en klipning at fortsætte, står den i `mowing.job` i `/api/status`.
+`placeForward`, `placeRight` (cm) og `placeHeading` (grader) er stedet, robotten skal stilles, målt fra startpunktet.
 
 **Response:**
 ```json
@@ -618,6 +652,8 @@ Indeholder filnavnet `littlefs`, opdateres web interfacet i stedet for firmwaren
 
 **Form Field:**
 - `update` - .bin fil med firmware eller web interface
+
+Med `/update?more=1` genstarter robotten ikke, så den anden fil kan sendes bagefter. Fejl giver status 500.
 
 **Response:**
 ```html

@@ -2,291 +2,248 @@
 <html lang="da">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Robot Mower Control</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Robotklipper">
+    <title>Robotklipper</title>
+    <link rel="apple-touch-icon" href="icon.png">
+    <link rel="icon" href="icon.png">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div class="container">
-        <!-- Header -->
-        <header>
-            <h1>🤖 Robot Plæneklipper</h1>
-            <div class="connection-status" id="connectionStatus">
-                <span class="status-dot" id="statusDot"></span>
-                <span id="connectionText">Forbinder...</span>
-            </div>
-        </header>
+    <header>
+        <h1>Robotklipper</h1>
+        <span id="connection" class="connection">Forbinder</span>
+    </header>
 
-        <!-- Main Dashboard -->
-        <main class="dashboard">
-            <!-- Status Panel -->
-            <section class="panel status-panel">
-                <h2>Status</h2>
-                <div class="status-grid">
-                    <div class="status-item">
-                        <label>Tilstand:</label>
-                        <span id="robotState" class="value">-</span>
-                    </div>
-                    <div class="status-item">
-                        <label>Batteri:</label>
-                        <span id="batteryVoltage" class="value">-</span>
-                    </div>
-                    <div class="status-item">
-                        <label>Retning:</label>
-                        <span id="heading" class="value">-</span>
-                    </div>
-                    <div class="status-item">
-                        <label>Uptime:</label>
-                        <span id="uptime" class="value">-</span>
-                    </div>
-                </div>
-
-                <!-- Battery Bar -->
-                <div class="battery-container">
-                    <div class="battery-bar">
-                        <div id="batteryLevel" class="battery-level"></div>
-                    </div>
-                    <span id="batteryPercent" class="battery-text">-</span>
-                </div>
+    <main>
+        <!-- Klip -->
+        <div class="view" id="view-klip">
+            <section id="errorCard" class="panel error-card hidden" role="alert">
+                <h2 id="errorTitle"></h2>
+                <ol id="errorSteps"></ol>
+                <button id="btnResetError" class="btn btn-danger">Det er ordnet, nulstil fejlen</button>
+                <p id="errorRaw" class="hint"></p>
             </section>
 
-            <!-- Control Panel -->
-            <section class="panel control-panel">
-                <h2>Kontrol</h2>
-                <div class="button-grid">
-                    <button id="btnStart" class="btn btn-primary">Start</button>
-                    <button id="btnStop" class="btn btn-danger">Stop</button>
-                    <button id="btnPause" class="btn btn-warning">Pause</button>
-                    <button id="btnCalibrate" class="btn btn-secondary">Kalibrér</button>
-                </div>
-                <p id="mowingHint" class="mowing-hint"></p>
-                <button id="btnResetError" class="btn btn-warning hidden">Nulstil fejl</button>
-            </section>
-
-            <!-- Klipning -->
-            <section class="panel map-panel">
-                <h2>Klipning</h2>
-                <div class="progress-bar"><div id="mowingProgress" class="progress-fill"></div></div>
-                <div class="status-grid">
-                    <div class="status-item"><label>Række:</label><span id="mowingRow" class="value">-</span></div>
-                    <div class="status-item"><label>Klippet:</label><span id="mowingArea" class="value">-</span></div>
-                    <div class="status-item"><label>Tid:</label><span id="mowingTime" class="value">-</span></div>
-                    <div class="status-item"><label>Omgang:</label><span id="mowingPass" class="value">-</span></div>
-                </div>
-                <canvas id="mapCanvas" width="600" height="420"></canvas>
-                <p class="map-legend">
-                    <span class="item"><span class="key key-cut"></span>Klippet</span>
-                    <span class="item"><span class="key key-driven"></span>Kørt uden kniv</span>
-                    <span class="item"><span class="key key-obstacle"></span>Forhindring</span>
-                    <span class="item"><span class="key key-robot"></span>Robot</span>
-                </p>
-                <p class="hint">Positionen er anslået ud fra motorernes fart og retningen. Opad er startretningen.</p>
-            </section>
-
-            <!-- Manual Control Panel -->
-            <section class="panel manual-control-panel">
-                <h2>Manuel Kontrol</h2>
-                <div class="manual-controls">
-                    <div class="direction-pad">
-                        <button id="btnForward" class="btn-direction btn-forward" title="Frem (Pil op)">▲</button>
-                        <div class="middle-row">
-                            <button id="btnLeft" class="btn-direction btn-left" title="Venstre (Pil venstre)">◄</button>
-                            <button id="btnManualStop" class="btn-direction btn-stop" title="Stop (Mellemrum)">■</button>
-                            <button id="btnRight" class="btn-direction btn-right" title="Højre (Pil højre)">►</button>
-                        </div>
-                        <button id="btnBackward" class="btn-direction btn-backward" title="Tilbage (Pil ned)">▼</button>
-                    </div>
-                    <div class="manual-speed-control">
-                        <label for="manualSpeed">Hastighed:</label>
-                        <input type="range" id="manualSpeed" min="100" max="170" value="133">
-                        <span id="manualSpeedValue">133</span>
-                    </div>
-                    <p>Kniv: <strong id="bladeStatus">-</strong></p>
-                    <div class="cutting-control">
-                        <button id="btnBladeLock" class="btn btn-warning">Lås kniven op</button>
-                        <button id="btnCuttingStart" class="btn btn-success">Start Klippemotor</button>
-                        <button id="btnCuttingStop" class="btn btn-danger">Stop og lås kniven</button>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Sensor Visualization -->
-            <section class="panel sensor-panel">
-                <h2>Sensorer</h2>
-                <canvas id="sensorCanvas" width="300" height="200"></canvas>
-                <div class="sensor-values">
-                    <div class="sensor-value">
-                        <label>Venstre:</label>
-                        <span id="sensorLeft">-</span> cm
-                    </div>
-                    <div class="sensor-value">
-                        <label>Midten:</label>
-                        <span id="sensorMiddle">-</span> cm
-                    </div>
-                    <div class="sensor-value">
-                        <label>Højre:</label>
-                        <span id="sensorRight">-</span> cm
-                    </div>
-                </div>
-            </section>
-
-            <!-- Compass -->
-            <section class="panel compass-panel">
-                <h2>Kompas</h2>
-                <canvas id="compassCanvas" width="200" height="200"></canvas>
-                <div class="compass-value">
-                    <span id="compassHeading">0</span>°
-                </div>
-            </section>
-
-            <!-- Perimeterkabel -->
             <section class="panel">
-                <h2>Perimeterkabel</h2>
-                <div class="status-item">
-                    <label>Robotten er:</label>
-                    <span id="perimeterState" class="value">-</span>
+                <p id="robotState" class="state" aria-live="polite">Henter status</p>
+                <p id="stateDetail" class="state-detail"></p>
+                <div id="progress" class="progress hidden"><div id="progressFill"></div></div>
+                <dl class="stats">
+                    <div><dt>Klippet</dt><dd id="mowingArea">-</dd></div>
+                    <div><dt>Tid</dt><dd id="mowingTime">-</dd></div>
+                    <div><dt>Tilbage</dt><dd id="mowingLeft">-</dd></div>
+                </dl>
+                <div id="startButtons">
+                    <button id="btnResume" class="btn btn-primary btn-big hidden">Fortsæt klipningen</button>
+                    <button id="btnStart" class="btn btn-primary btn-big">Start klipning</button>
                 </div>
-                <div class="status-item">
-                    <label>Signal:</label>
-                    <span id="perimeterSignal" class="value">-</span>
-                </div>
-                <div class="status-item">
-                    <label>Sender:</label>
-                    <span id="perimeterSender" class="value">-</span>
-                </div>
-                <div class="calibration-buttons">
-                    <button id="btnCalibratePerimeter" class="btn btn-primary">Kalibrér kabel</button>
-                    <button id="btnPerimeterGuard" class="btn btn-secondary">Slå kabel til</button>
-                </div>
-                <p class="hint">Stil robotten inden for kablet med fronten 1 meter fra det, og tryk Kalibrér kabel. Derefter kører robotten kun, når den er inden for kablet.</p>
             </section>
 
-            <!-- IMU Kalibrering Panel -->
-            <section class="panel imu-panel">
-                <h2>IMU Kalibrering</h2>
-                <div class="imu-status">
-                    <div class="status-item">
-                        <label>Magnetometer:</label>
-                        <span id="magStatus" class="status-badge">-</span>
-                    </div>
-                    <div class="status-item">
-                        <label>Gyro:</label>
-                        <span id="gyroStatus" class="status-badge">-</span>
-                    </div>
-                </div>
-                <div class="calibration-buttons">
-                    <button id="btnCalibrateGyro" class="btn btn-secondary">Kalibrér Gyro</button>
-                    <button id="btnCalibrateMag" class="btn btn-primary">Kalibrér Magnetometer</button>
-                </div>
-                <p class="hint">Gyro: Hold robotten stille. Magnetometer: Roter robotten langsomt.</p>
+            <section class="panel">
+                <canvas id="mapCanvas" width="700" height="520" role="img" aria-label="Kort over klippet område"></canvas>
+                <p class="legend">
+                    <span><i class="key-cut"></i>Klippet</span>
+                    <span><i class="key-driven"></i>Kørt uden kniv</span>
+                    <span><i class="key-obstacle"></i>Forhindring</span>
+                    <span><i class="key-robot"></i>Robot</span>
+                    <span id="legendPlace" class="hidden"><i class="key-place"></i>Stil robotten her</span>
+                </p>
+                <p class="hint">Positionen er anslået ud fra fart og retning. Opad er startretningen.</p>
             </section>
 
-        <!-- Kalibrerings Modal -->
-        <div id="calibrationModal" class="modal hidden">
-            <div class="modal-content">
-                <h2 id="calModalTitle">Kalibrering</h2>
-                <div class="cal-instructions">
-                    <p id="calInstructions">Instruktioner vises her...</p>
-                </div>
-                <div class="cal-progress-container">
-                    <div class="cal-progress-bar">
-                        <div id="calProgressFill" class="cal-progress-fill"></div>
-                    </div>
-                    <span id="calProgressText">0%</span>
-                </div>
-                <div class="cal-status">
-                    <p id="calStatusText">Venter...</p>
-                </div>
-                <button id="btnCancelCalibration" class="btn btn-danger">Afbryd</button>
-            </div>
+            <section class="panel rows">
+                <div><span>Batteri til elektronikken</span><strong id="battery">-</strong></div>
+                <div><span>Kabel</span><strong id="perimeterState">-</strong></div>
+                <div><span>Kniv</span><strong class="bladeStatus">-</strong></div>
+            </section>
         </div>
 
-            <!-- Logs -->
-            <section class="panel logs-panel">
-                <h2>Debug Logs</h2>
-                <div class="logs-controls">
-                    <button id="btnClearLogs" class="btn btn-small">Ryd Logs</button>
-                    <label>
-                        <input type="checkbox" id="chkAutoScroll" checked>
-                        Auto-scroll
-                    </label>
+        <!-- Kør selv -->
+        <div class="view hidden" id="view-koer">
+            <section class="panel">
+                <h2>Kør selv</h2>
+                <p class="hint">Robotten kører, så længe du holder knappen nede.</p>
+                <div class="pad">
+                    <button class="pad-up" data-drive="forward" aria-label="Frem">▲</button>
+                    <button class="pad-left" data-drive="left" aria-label="Venstre">◀</button>
+                    <button class="pad-right" data-drive="right" aria-label="Højre">▶</button>
+                    <button class="pad-down" data-drive="backward" aria-label="Tilbage">▼</button>
                 </div>
-                <div id="logs" class="logs-container"></div>
+                <label class="field">Fart <input type="range" id="manualSpeed" min="100" max="170" value="133"></label>
             </section>
+            <section class="panel">
+                <h2>Kniv</h2>
+                <p>Kniven er <strong class="bladeStatus">-</strong>.</p>
+                <div class="button-row">
+                    <button id="btnBladeLock" class="btn">Lås kniven op</button>
+                    <button id="btnCuttingStart" class="btn">Start kniven</button>
+                </div>
+                <p class="hint">Stop låser altid kniven. Den stopper også selv, hvis telefonen mister forbindelsen.</p>
+            </section>
+            <section class="panel">
+                <h2>Kør hjem</h2>
+                <p class="hint">Robotten kører til kablet og følger det med uret. Den kan ikke kende en ladestation, så du skal selv stoppe den.</p>
+                <button id="btnHome" class="btn" disabled>Følg kablet hjem</button>
+            </section>
+        </div>
 
-            <!-- Settings -->
-            <section class="panel settings-panel">
-                <h2>Indstillinger</h2>
-                <h3>Plænen</h3>
-                <p class="hint">Sæt robotten i plænens hjørne med næsen langs den lange side, før du trykker Start.</p>
-                <div class="settings-grid">
-                    <div class="setting-item">
-                        <label for="fieldLength">Længde frem:</label>
-                        <input type="number" id="fieldLength" min="1" max="30" step="0.5" value="5">
-                        <span>m</span>
+        <!-- Historik -->
+        <div class="view hidden" id="view-historik">
+            <section class="panel">
+                <h2>Seneste klipninger</h2>
+                <p id="historySummary" class="hint"></p>
+                <ul id="historyList" class="history"></ul>
+            </section>
+            <section class="panel">
+                <h2>Kniven</h2>
+                <p>Den har kørt <strong id="bladeHours">-</strong>, siden du sidst skiftede eller sleb den.</p>
+                <button id="btnBladeReplaced" class="btn">Kniven er skiftet eller slebet</button>
+            </section>
+        </div>
+
+        <!-- Opsætning -->
+        <div class="view hidden" id="view-opsaetning">
+            <section class="panel">
+                <h2>Kom i gang</h2>
+                <p class="hint" id="setupSummary"></p>
+                <details class="step" id="step-gyro">
+                    <summary>1. Retningssensor</summary>
+                    <p>Stil robotten på jorden, og lad den stå helt stille, mens den måler. Det tager få sekunder og sker også, hver gang den tændes.</p>
+                    <button id="btnCalibrateGyro" class="btn">Mål nu</button>
+                    <div id="magPart" class="hidden">
+                        <p>Robotten har også et kompas. Tryk, og drej den langsomt rundt i alle retninger i 30 sekunder. Kniven skal være låst.</p>
+                        <button id="btnCalibrateMag" class="btn">Kalibrér kompas</button>
                     </div>
-                    <div class="setting-item">
-                        <label for="fieldWidth">Bredde til siden:</label>
-                        <input type="number" id="fieldWidth" min="0.5" max="30" step="0.5" value="5">
-                        <span>m</span>
+                </details>
+                <details class="step" id="step-speed">
+                    <summary>2. Fart</summary>
+                    <p>Uden den rigtige fart passer rækkernes længde og afstand ikke. Mål på det græs, der skal klippes.</p>
+                    <ol>
+                        <li>Læg et mærke ved robotten, og tryk Begynd.</li>
+                        <li>Hold Kør frem nede, til den har kørt mindst 2 meter.</li>
+                        <li>Mål afstanden med et målebånd, og skriv den her.</li>
+                    </ol>
+                    <div class="button-row">
+                        <button id="btnSpeedStart" class="btn">Begynd</button>
+                        <button class="btn hold" data-drive="forward">Kør frem</button>
                     </div>
-                    <div class="setting-item">
-                        <label for="fieldLeft">Plænen ligger til:</label>
+                    <label class="field">Målt afstand i cm <input type="number" inputmode="decimal" id="measuredDistance" min="50" max="3000"></label>
+                    <button id="btnSpeedFinish" class="btn btn-primary">Gem farten</button>
+                    <p class="hint">Robotten tror, den har kørt <span id="tripDistance">-</span> cm. Farten er sat til <span id="cruiseSpeed">-</span> cm/s.</p>
+                </details>
+                <details class="step" id="step-lawn">
+                    <summary>3. Plænen</summary>
+                    <p>Robotten begynder i et hjørne af plænen med næsen langs den lange side.</p>
+                    <label class="field">Længde frem i meter <input type="number" inputmode="decimal" id="fieldLength" min="1" max="30" step="0.5"></label>
+                    <label class="field">Bredde til siden i meter <input type="number" inputmode="decimal" id="fieldWidth" min="0.5" max="30" step="0.5"></label>
+                    <label class="field">Plænen ligger til
                         <select id="fieldLeft">
-                            <option value="false">Højre for robotten</option>
-                            <option value="true">Venstre for robotten</option>
+                            <option value="false">højre for robotten</option>
+                            <option value="true">venstre for robotten</option>
                         </select>
+                    </label>
+                    <label class="field">Klip også på tværs <input type="checkbox" id="crossPass"></label>
+                    <button class="btn btn-primary save-settings">Gem plænen</button>
+                </details>
+                <details class="step" id="step-wire">
+                    <summary>4. Perimeterkabel</summary>
+                    <p>Tænd senderen. Stil robotten inden for kablet med fronten 1 meter fra det, og tryk Kalibrér. Herefter kører den kun inden for kablet.</p>
+                    <div class="rows">
+                        <div><span>Robotten er</span><strong id="wirePosition">-</strong></div>
+                        <div><span>Signal</span><strong id="wireSignal">-</strong></div>
+                        <div><span>Sender</span><strong id="wireSender">-</strong></div>
                     </div>
-                    <div class="setting-item">
-                        <label for="crossPass">Klip også på tværs:</label>
-                        <input type="checkbox" id="crossPass" checked>
+                    <div class="button-row">
+                        <button id="btnCalibratePerimeter" class="btn btn-primary">Kalibrér</button>
+                        <button id="btnPerimeterGuard" class="btn">Slå kablet til</button>
                     </div>
-                    <div class="setting-item">
-                        <label for="maxMinutes">Pause efter:</label>
-                        <input type="number" id="maxMinutes" min="5" max="240" value="60">
-                        <span>min</span>
-                    </div>
-                </div>
-                <h3>Robotten</h3>
-                <div class="settings-grid">
-                    <div class="setting-item">
-                        <label for="obstacleThreshold">Forhindring Tærskel:</label>
-                        <input type="number" id="obstacleThreshold" min="20" max="100" value="30">
-                        <span>cm</span>
-                    </div>
-                    <div class="setting-item">
-                        <label for="rowWidth">Række Bredde:</label>
-                        <input type="number" id="rowWidth" min="10" max="100" value="30">
-                        <span>cm</span>
-                    </div>
-                    <div class="setting-item">
-                        <label for="motorSpeed">Motor Hastighed:</label>
-                        <input type="range" id="motorSpeed" min="100" max="170" value="133">
-                        <span id="motorSpeedValue">133</span>
-                    </div>
-                </div>
-                <button id="btnSaveSettings" class="btn btn-primary">Gem Indstillinger</button>
-
-                <h3>Mål farten</h3>
-                <p class="hint">Uden en målt fart passer hverken rækkernes længde eller afstand. Læg et mærke ved robotten,
-                    tryk "Begynd", kør mindst 2 m ligeud med Frem, mål afstanden og skriv den her.</p>
-                <div class="speed-calibration">
-                    <button id="btnSpeedStart" class="btn btn-secondary">Begynd</button>
-                    <label for="measuredDistance">Målt afstand:</label>
-                    <input type="number" id="measuredDistance" min="50" max="3000">
-                    <span>cm</span>
-                    <button id="btnSpeedFinish" class="btn btn-primary">Gem fart</button>
-                </div>
-                <p>Robotten regner med at have kørt <strong id="tripDistance">-</strong> cm. Fart: <strong id="cruiseSpeed">-</strong> cm/s</p>
+                </details>
+                <details class="step" id="step-trial">
+                    <summary>5. Prøvekør uden kniv</summary>
+                    <p>Tryk Start klipning, slå kniven fra, og gå med robotten hele vejen rundt. Kortet viser, om rækkerne passer til plænen.</p>
+                    <button class="btn" data-view="klip">Gå til Klip</button>
+                </details>
             </section>
-        </main>
 
-        <!-- Footer -->
-        <footer>
-            <p>Robot Mower v1.0 | ESP32-WROOM-32U | <span id="freeHeap">-</span> KB free</p>
-        </footer>
+            <section class="panel">
+                <h2>Flere indstillinger</h2>
+                <label class="field">Pause efter minutter <input type="number" inputmode="numeric" id="maxMinutes" min="5" max="240"></label>
+                <p class="hint">Motorbatteriet måles ikke, og et LiPo batteri tager skade af at blive kørt helt fladt. Sæt tiden, så der er strøm tilbage.</p>
+                <label class="field">Afstand mellem rækker i cm <input type="number" inputmode="numeric" id="rowWidth" min="10" max="100"></label>
+                <label class="field">Stop før forhindringer i cm <input type="number" inputmode="numeric" id="obstacleThreshold" min="20" max="100"></label>
+                <label class="field">Motorkraft <input type="range" id="motorSpeed" min="100" max="170"></label>
+                <button class="btn btn-primary save-settings">Gem indstillinger</button>
+            </section>
+
+            <div id="extraPanels"></div>
+
+            <section class="panel">
+                <h2>Opdatering</h2>
+                <p>Installeret version: <strong id="version">-</strong></p>
+                <button id="btnCheckUpdate" class="btn">Søg efter ny version</button>
+                <p id="updateResult" class="hint">Telefonen spørger GitHub. Robotten behøver ikke internet.</p>
+                <div id="updateDownloads" class="button-row"></div>
+                <h3>Installér</h3>
+                <label class="field">Vælg begge filer <input type="file" id="updateFiles" multiple></label>
+                <label class="field">OTA kodeord <input type="password" id="updatePassword" autocomplete="current-password"></label>
+                <button id="btnInstall" class="btn btn-primary">Installér på robotten</button>
+                <div id="updateProgress" class="progress hidden"><div id="updateProgressFill"></div></div>
+                <p id="updateStatus" class="hint" aria-live="polite"></p>
+            </section>
+
+            <section class="panel">
+                <h2>Målinger</h2>
+                <div class="rows">
+                    <div><span>Afstand venstre, midt, højre</span><strong id="sensors">-</strong></div>
+                    <div><span>Retning</span><strong id="heading">-</strong></div>
+                    <div><span>Hældning frem, til siden</span><strong id="tilt">-</strong></div>
+                    <div><span>Motorstrøm venstre, højre</span><strong id="motorCurrent">-</strong></div>
+                    <div><span>Tændt i</span><strong id="uptime">-</strong></div>
+                    <div><span>Ledig hukommelse</span><strong id="freeHeap">-</strong></div>
+                </div>
+            </section>
+
+            <section class="panel">
+                <h2>Log</h2>
+                <div id="logs" class="logs"></div>
+            </section>
+        </div>
+    </main>
+
+    <div id="toast" class="toast" role="status"></div>
+
+    <div class="bottom">
+        <button id="btnStop" class="stop hidden">Stop</button>
+        <nav>
+            <button data-view="klip"><svg viewBox="0 0 24 24"><path d="M4 21V9l8-6 8 6v12M4 21h16M9 21v-7M12 21v-9M15 21v-7"/></svg>Klip</button>
+            <button data-view="koer"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>Kør selv</button>
+            <button data-view="historik"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Historik</button>
+            <button data-view="opsaetning"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Opsætning</button>
+        </nav>
     </div>
 
+    <!-- Starttjek -->
+    <dialog id="startDialog">
+        <h2 id="startTitle"></h2>
+        <fieldset id="resumeChoice">
+            <legend>Hvor står robotten?</legend>
+            <label><input type="radio" name="place" value="here"> Hvor den stoppede, eller hvor jeg har kørt den hen med Kør selv</label>
+            <label><input type="radio" name="place" value="placed"> Den er løftet, skubbet eller genstartet. Jeg stiller den på plads</label>
+        </fieldset>
+        <p id="startPlacement" class="placement"></p>
+        <ul id="startChecks" class="checks"></ul>
+        <label class="field">Klip med kniven <input type="checkbox" id="startBlade" checked></label>
+        <div class="dialog-actions">
+        <button id="btnHoldStart" class="btn btn-primary btn-big hold-start"><span id="holdText"></span></button>
+        <button id="btnCancelStart" class="btn">Annullér</button>
+        </div>
+    </dialog>
+
+    <script src="help.js"></script>
     <script src="safety.js"></script>
     <script src="app.js"></script>
 </body>
