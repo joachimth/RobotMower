@@ -21,7 +21,8 @@ public:
     void update(Motors& motors, IMU& imu);
 
     /** Sæt den nuværende position til 0,0 */
-    void resetPosition();
+    void resetPosition() { setPosition(0, 0); }
+    void setPosition(float newX, float newY) { x = newX; y = newY; }
 
     /** Position i cm. Y er retning 0 grader, X er 90 grader med uret. */
     float getX() const { return x; }

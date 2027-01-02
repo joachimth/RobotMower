@@ -5,13 +5,18 @@ set -e
 cd "$(dirname "$0")"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
-g++ -std=c++17 -O1 -Wall -Wno-format -Istubs -o "$OUT/sim" sim.cpp \
+
+# De to programmer er uafhængige og kører samtidig
+(
+g++ -std=c++17 -O2 -Wall -Wno-format -Istubs -o "$OUT/sim" sim.cpp \
     ../../src/hardware/IMU.cpp ../../src/hardware/Motors.cpp ../../src/hardware/Sensors.cpp \
     ../../src/navigation/Movement.cpp ../../src/navigation/PathPlanner.cpp \
     ../../src/navigation/ObstacleAvoidance.cpp ../../src/navigation/Odometry.cpp \
     ../../src/navigation/CoverageMap.cpp ../../src/navigation/MowingNavigator.cpp \
-    ../../src/system/Settings.cpp ../../src/utils/Math.cpp
+    ../../src/system/Settings.cpp ../../src/system/MowingJournal.cpp ../../src/utils/Math.cpp
 "$OUT/sim" "$@"
+) > "$OUT/sim.log" 2>&1 &
+SIM=$!
 
 g++ -std=c++17 -O2 -Wall -Wno-format -Istubs -o "$OUT/perimeter" perimeter.cpp \
     ../../src/hardware/IMU.cpp ../../src/hardware/Motors.cpp ../../src/hardware/Sensors.cpp \
@@ -21,4 +26,8 @@ g++ -std=c++17 -O2 -Wall -Wno-format -Istubs -o "$OUT/perimeter" perimeter.cpp \
     ../../src/navigation/ObstacleAvoidance.cpp ../../src/navigation/Odometry.cpp \
     ../../src/navigation/CoverageMap.cpp ../../src/navigation/MowingNavigator.cpp \
     ../../src/system/Settings.cpp ../../src/utils/Math.cpp
-"$OUT/perimeter"
+RESULT=0
+"$OUT/perimeter" || RESULT=1
+wait $SIM || RESULT=1
+cat "$OUT/sim.log"
+exit $RESULT

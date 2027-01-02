@@ -29,8 +29,3 @@ void Odometry::update(Motors& motors, IMU& imu) {
     distance = distance + fabsf(step);
     trip = trip + step;
 }
-
-void Odometry::resetPosition() {
-    x = 0;
-    y = 0;
-}

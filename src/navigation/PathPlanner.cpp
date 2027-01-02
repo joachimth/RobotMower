@@ -58,6 +58,63 @@ void PathPlanner::startNewPattern(float heading) {
     Logger::info("New mowing pattern: " + String(totalRows) + " rows of " + String((int)rowLength) + " cm");
 }
 
+PatternState PathPlanner::getState() const {
+    PatternState state = {};
+    float s = startHeading * PI / 180.0f;
+    state.turned = MowerMath::angleDifference(startHeading, baseHeading);
+    state.originForward = originX * sinf(s) + originY * cosf(s);
+    state.originRight = originX * cosf(s) - originY * sinf(s);
+    state.rowLength = rowLength;
+    state.rowWidth = rowWidth;
+    state.minAlong = minAlong;
+    state.maxAlong = maxAlong;
+    // Rækker med lige numre begynder ved hjørnets ende, hvor de er lette at finde.
+    // Det koster højst, at én række bliver klippet igen.
+    int next = min(turning ? currentRow + 1 : currentRow, totalRows - 1);
+    state.row = next - next % 2;
+    state.totalRows = totalRows;
+    state.sideSign = sideSign;
+    state.pass = pass;
+    state.totalPasses = totalPasses;
+    return state;
+}
+
+Placement PathPlanner::getPlacement(const PatternState& state) {
+    float turned = state.turned * PI / 180.0f;
+    float toSide = state.row * state.rowWidth * state.sideSign;
+    Placement place;
+    place.forward = state.originForward - toSide * sinf(turned);
+    place.right = state.originRight + toSide * cosf(turned);
+    place.heading = state.turned;
+    return place;
+}
+
+void PathPlanner::resume(const PatternState& state, float heading, float& x, float& y) {
+    reset();
+    baseHeading = MowerMath::normalizeAngle(heading);
+    startHeading = MowerMath::normalizeAngle(heading - state.turned);
+    sideSign = state.sideSign;
+    rowLength = state.rowLength;
+    rowWidth = state.rowWidth;
+    minAlong = state.minAlong;
+    maxAlong = state.maxAlong;
+    currentRow = state.row;
+    rowLine = currentRow * rowWidth;
+    totalRows = state.totalRows;
+    pass = state.pass;
+    totalPasses = state.totalPasses;
+
+    float s = startHeading * PI / 180.0f;
+    originX = state.originForward * sinf(s) + state.originRight * cosf(s);
+    originY = state.originForward * cosf(s) - state.originRight * sinf(s);
+    Placement place = getPlacement(state);
+    x = place.forward * sinf(s) + place.right * cosf(s);
+    y = place.forward * cosf(s) - place.right * sinf(s);
+    patternActive = true;
+
+    Logger::info("Resuming pattern at row " + String(currentRow + 1) + " of " + String(totalRows));
+}
+
 void PathPlanner::update(float x, float y) {
     posX = x;
     posY = y;

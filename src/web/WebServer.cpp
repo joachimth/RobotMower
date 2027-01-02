@@ -9,6 +9,18 @@ extern void prepareForUpdate();
 static bool webUpdateSucceeded = false;
 #endif
 
+// Telefonen skal hente filerne igen efter en opdatering, ellers passer de ikke
+// sammen med firmwaren
+static void sendFile(AsyncWebServerRequest *request, const char* path, const char* type) {
+    if (!LittleFS.exists(path)) {
+        request->send(404, "text/plain", "File not found");
+        return;
+    }
+    AsyncWebServerResponse *response = request->beginResponse(LittleFS, path, type);
+    response->addHeader("Cache-Control", "no-cache");
+    request->send(response);
+}
+
 MowerWebServer::MowerWebServer() {
     server = nullptr;
     wifiConnected = false;
@@ -127,23 +139,19 @@ void MowerWebServer::setupRoutes() {
     // Serve static files from LittleFS
     // Note: Root handler "/" is defined in WiFi Manager section below
 
-    // Serve CSS file
-    server->on("/style.css", HTTP_GET, [](AsyncWebServerRequest *request) {
-        if (LittleFS.exists("/style.css")) {
-            request->send(LittleFS, "/style.css", "text/css");
-        } else {
-            request->send(404, "text/plain", "File not found");
-        }
-    });
-
-    // Serve JavaScript file
-    server->on("/app.js", HTTP_GET, [](AsyncWebServerRequest *request) {
-        if (LittleFS.exists("/app.js")) {
-            request->send(LittleFS, "/app.js", "application/javascript");
-        } else {
-            request->send(404, "text/plain", "File not found");
-        }
-    });
+    static const char* const FILES[][2] = {
+        {"/style.css", "text/css"},
+        {"/app.js", "application/javascript"},
+        {"/help.js", "application/javascript"},
+        {"/icon.png", "image/png"},
+    };
+    for (auto& file : FILES) {
+        const char* path = file[0];
+        const char* type = file[1];
+        server->on(path, HTTP_GET, [path, type](AsyncWebServerRequest *request) {
+            sendFile(request, path, type);
+        });
+    }
 
     // OTA update endpoint (Web Upload)
     #if ENABLE_OTA
@@ -172,10 +180,13 @@ void MowerWebServer::setupRoutes() {
         if (!request->authenticate(OTA_USERNAME, OTA_PASSWORD)) {
             return request->requestAuthentication();
         }
-        bool shouldReboot = webUpdateSucceeded;
+        bool succeeded = webUpdateSucceeded;
         webUpdateSucceeded = false;
-        AsyncWebServerResponse *response = request->beginResponse(200, "text/html",
-            shouldReboot ?
+
+        // "more": der kommer en fil mere, så vent med at genstarte
+        bool shouldReboot = succeeded && !request->hasParam("more");
+        AsyncWebServerResponse *response = request->beginResponse(succeeded ? 200 : 500, "text/html",
+            succeeded ?
             "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Update Success</title></head><body><h1>✅ Update Success!</h1><p>Robotten genstarter...</p></body></html>" :
             "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Update Failed</title></head><body><h1>❌ Update Failed!</h1><p>Prøv igen.</p></body></html>");
         response->addHeader("Connection", "close");
@@ -209,6 +220,9 @@ void MowerWebServer::setupRoutes() {
         if (final) {
             if (Update.end(true)) {
                 webUpdateSucceeded = true;
+                if (filename.indexOf("littlefs") >= 0) {
+                    LittleFS.begin(); // Siden skal kunne vises, hvis næste fil ikke kommer
+                }
                 Logger::info("OTA Update Success: " + String(index + len) + " bytes");
             } else {
                 Update.printError(Serial);
@@ -227,7 +241,7 @@ void MowerWebServer::setupRoutes() {
         } else {
             // Normal root handling
             if (LittleFS.exists("/index.html")) {
-                request->send(LittleFS, "/index.html", "text/html");
+                sendFile(request, "/index.html", "text/html");
             } else {
                 String html = "<!DOCTYPE html><html><head><title>Robot Mower</title>";
                 html += "<meta name='viewport' content='width=device-width, initial-scale=1'>";
