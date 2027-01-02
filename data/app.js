@@ -1,1078 +1,997 @@
-// Robot Mower Web Interface JavaScript
+// Robotklipperens webinterface. Al styring går gennem HTTP, og status kommer
+// over WebSocket, eller over HTTP når den er nede.
 
-// Global variables
-let ws = null;
-let wsConnected = false;
-let autoScroll = true;
-let updateInterval = null;
-let calibrationInProgress = false;
-let calibrationTimer = null;
+const $ = id => document.getElementById(id);
 
-// Canvas contexts
-let sensorCanvas = null;
-let sensorCtx = null;
-let compassCanvas = null;
-let compassCtx = null;
+const MOWING_STATES = ['MOWING', 'TURNING', 'AVOIDING'];
+const STALE_MS = 5000;      // Ældre status end det er ikke til at stole på
 
-// Initialize on page load
-document.addEventListener('DOMContentLoaded', function() {
-    console.log('Robot Mower Interface Loading...');
+let status = null;          // Seneste status fra robotten
+let lastStatusTime = 0;
+let settings = null;
+let historyEntries = [];
+let currentView = 'klip';
 
-    initializeCanvas();
-    initializeEventListeners();
-    initializeWebSocket();
-    startStatusUpdates();
-    loadSettings();
-    fetchLogs();
-});
+// ============================================================================
+// FORBINDELSE
+// ============================================================================
 
-// Initialize canvas elements
-function initializeCanvas() {
-    sensorCanvas = document.getElementById('sensorCanvas');
-    sensorCtx = sensorCanvas.getContext('2d');
+let socket = null;
+let reconnectTimer = null;
 
-    compassCanvas = document.getElementById('compassCanvas');
-    compassCtx = compassCanvas.getContext('2d');
-
-    // Draw initial states
-    drawSensors(0, 0, 0);
-    drawCompass(0);
-}
-
-// Initialize event listeners
-function initializeEventListeners() {
-    // Control buttons
-    document.getElementById('btnStart').addEventListener('click', handleStart);
-    document.getElementById('btnStop').addEventListener('click', handleStop);
-    document.getElementById('btnPause').addEventListener('click', handlePause);
-    document.getElementById('btnCalibrate').addEventListener('click', handleCalibrateGyro);
-    document.getElementById('btnResetError').addEventListener('click', handleResetError);
-
-    // IMU Calibration buttons
-    document.getElementById('btnCalibrateGyro').addEventListener('click', handleCalibrateGyro);
-    document.getElementById('btnCalibrateMag').addEventListener('click', handleCalibrateMag);
-    document.getElementById('btnCalibratePerimeter').addEventListener('click', handleCalibratePerimeter);
-    document.getElementById('btnPerimeterGuard').addEventListener('click', handlePerimeterGuard);
-    document.getElementById('btnCancelCalibration').addEventListener('click', handleCancelCalibration);
-
-    // Manual control buttons
-    // Robotten kører kun så længe knappen holdes nede
-    addHoldButton('btnForward', handleManualForward);
-    addHoldButton('btnBackward', handleManualBackward);
-    addHoldButton('btnLeft', handleManualLeft);
-    addHoldButton('btnRight', handleManualRight);
-    document.getElementById('btnManualStop').addEventListener('click', handleManualStop);
-
-    // Manual speed control
-    document.getElementById('manualSpeed').addEventListener('input', function(e) {
-        document.getElementById('manualSpeedValue').textContent = e.target.value;
-    });
-
-    // Cutting motor control
-    document.getElementById('btnCuttingStart').addEventListener('click', handleCuttingStart);
-    document.getElementById('btnCuttingStop').addEventListener('click', handleCuttingStop);
-    document.getElementById('btnBladeLock').addEventListener('click', handleBladeLock);
-
-    // Logs controls
-    document.getElementById('btnClearLogs').addEventListener('click', clearLogs);
-    document.getElementById('chkAutoScroll').addEventListener('change', function(e) {
-        autoScroll = e.target.checked;
-    });
-
-    // Settings
-    document.getElementById('btnSaveSettings').addEventListener('click', handleSaveSettings);
-    document.getElementById('btnSpeedStart').addEventListener('click', () =>
-        sendCommand('/api/calibrate/speed/start', 'Måling begyndt - kør ligeud med Frem', 'Måling kunne ikke begynde'));
-    document.getElementById('btnSpeedFinish').addEventListener('click', handleSpeedFinish);
-    document.getElementById('motorSpeed').addEventListener('input', function(e) {
-        document.getElementById('motorSpeedValue').textContent = e.target.value;
-    });
-
-    // Keyboard controls
-    document.addEventListener('keydown', handleKeyboardControl);
-    document.addEventListener('keyup', function(event) {
-        if (event.key.startsWith('Arrow') && event.key === activeArrowKey) {
-            activeArrowKey = null;
-            handleManualStop();
-        }
-    });
-    window.addEventListener('blur', function() {
-        if (activeArrowKey) {
-            activeArrowKey = null;
-            handleManualStop();
-        }
-    });
-}
-
-// Kør mens knappen holdes nede, stop når den slippes
-let activeArrowKey = null;
-
-function addHoldButton(id, startHandler) {
-    const button = document.getElementById(id);
-    let held = false;
-
-    button.addEventListener('pointerdown', function(event) {
-        event.preventDefault();
-        button.setPointerCapture(event.pointerId);
-        held = true;
-        startHandler();
-    });
-
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function(name) {
-        button.addEventListener(name, function() {
-            if (held) {
-                held = false;
-                handleManualStop();
-            }
-        });
-    });
-
-    // Langt tryk på mobil må ikke åbne en menu
-    button.addEventListener('contextmenu', event => event.preventDefault());
-}
-
-// Initialize WebSocket connection
-function initializeWebSocket() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-    console.log('Connecting to WebSocket:', wsUrl);
-
-    ws = new WebSocket(wsUrl);
-
-    ws.onopen = function() {
-        console.log('WebSocket connected');
-        wsConnected = true;
-        updateConnectionStatus(true);
-        addLog('info', 'WebSocket forbundet');
-    };
-
-    ws.onclose = function() {
-        console.log('WebSocket disconnected');
-        wsConnected = false;
-        updateConnectionStatus(false);
-        addLog('warn', 'WebSocket forbindelse lukket');
-
-        // Attempt reconnect after 5 seconds
-        setTimeout(initializeWebSocket, 5000);
-    };
-
-    ws.onerror = function(error) {
-        console.error('WebSocket error:', error);
-        addLog('error', 'WebSocket fejl');
-    };
-
-    ws.onmessage = function(event) {
-        handleWebSocketMessage(event.data);
-    };
-}
-
-// Handle WebSocket messages
-function handleWebSocketMessage(data) {
-    try {
-        const message = JSON.parse(data);
-
-        switch(message.type) {
-            case 'status':
-                updateDashboard(message.data);
-                break;
-            case 'sensor':
-                updateSensors(message.data);
-                break;
-            case 'log':
-                addLog(message.level || 'info', message.message);
-                break;
-            default:
-                console.log('Unknown message type:', message.type);
-        }
-    } catch(e) {
-        console.error('Error parsing WebSocket message:', e);
-    }
-}
-
-// Update connection status indicator
-function updateConnectionStatus(connected) {
-    const statusDot = document.getElementById('statusDot');
-    const connectionText = document.getElementById('connectionText');
-
-    if (connected) {
-        statusDot.classList.add('connected');
-        connectionText.textContent = 'Forbundet';
-    } else {
-        statusDot.classList.remove('connected');
-        connectionText.textContent = 'Ikke forbundet';
-    }
-}
-
-// Start periodic status updates via HTTP
-function startStatusUpdates() {
-    // Status kommer over WebSocket. HTTP bruges kun når den er nede.
-    updateInterval = setInterval(function() {
-        if (!wsConnected) {
-            fetchStatus();
-        }
-    }, 1000);
-    setInterval(fetchLogs, 3000);
-    setInterval(fetchMap, 3000);
-    fetchMap();
-}
-
-// Hent robottens egne log beskeder
-let lastRobotLog = null; // { timestamp, message } for den nyeste viste
-let fetchingLogs = false;
-
-async function fetchLogs() {
-    if (fetchingLogs) {
+function connect() {
+    clearTimeout(reconnectTimer);
+    if (socket && socket.readyState <= WebSocket.OPEN) {
         return;
     }
-    fetchingLogs = true;
+    socket = new WebSocket(`ws://${location.host}/ws`);
+    socket.onmessage = event => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'status') {
+            receiveStatus(message.data);
+        }
+    };
+    socket.onclose = () => {
+        socket = null;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connect, 3000);
+    };
+}
+
+function isOffline() {
+    return Date.now() - lastStatusTime > STALE_MS;
+}
+
+function showConnection() {
+    const offline = isOffline();
+    document.body.classList.toggle('offline', offline);
+    $('connection').classList.toggle('lost', offline && lastStatusTime > 0);
+    $('connection').textContent = !offline ? 'Forbundet' :
+        lastStatusTime ? `Ingen kontakt siden ${clock(new Date(lastStatusTime))}` : 'Forbinder';
+    if (status) {
+        showButtons();
+    }
+}
+
+/** Kald robotten. Giver svaret, eller kaster en fejl med en tekst til brugeren. */
+async function request(url, form, timeout = 4000) {
+    const options = { signal: AbortSignal.timeout(timeout) };
+    if (form !== undefined) {
+        options.method = 'POST';
+        options.body = new URLSearchParams(form || {});
+    }
+    let response;
     try {
-        const response = await fetch('/api/logs?count=50');
-        if (response.ok) {
-            const entries = await response.json(); // Nyeste først
-            let count = entries.length;
-            if (lastRobotLog) {
-                const seen = entries.findIndex(e =>
-                    e.timestamp === lastRobotLog.timestamp && e.message === lastRobotLog.message);
-                if (seen >= 0) {
-                    count = seen;
-                }
-            }
-            for (let i = count - 1; i >= 0; i--) {
-                addLog(entries[i].level, 'Robot: ' + entries[i].message);
-            }
-            if (entries.length > 0) {
-                lastRobotLog = entries[0];
-            }
-        }
-    } catch(e) {
-        console.error('Error fetching logs:', e);
-    } finally {
-        fetchingLogs = false;
+        response = await fetch(url, options);
+    } catch (e) {
+        throw new Error('Ingen kontakt med robotten');
     }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        throw new Error(API_ERRORS[data.error] || data.error || `Robotten svarede ${response.status}`);
+    }
+    return data;
 }
 
-// Fetch status from API
-async function fetchStatus() {
-    try {
-        const response = await fetch('/api/status');
-        if (response.ok) {
-            const data = await response.json();
-            updateDashboard(data);
-        }
-    } catch(e) {
-        console.error('Error fetching status:', e);
-    }
-}
-
-// Update dashboard with status data
-function updateDashboard(data) {
-    // State
-    if (data.state) {
-        document.getElementById('robotState').textContent = stateText(data);
-        if (data.cutting) {
-            showBlade(data.cutting);
-        }
-        document.getElementById('btnResetError').classList.toggle('hidden', data.state !== 'ERROR');
-    }
-
-    if (data.mowing) {
-        showMowing(data);
-        if (window.onRobotStatus) window.onRobotStatus(data); // safety.js
-    }
-
-    // Battery
-    if (data.battery && data.battery.available === false) {
-        document.getElementById('batteryVoltage').textContent = 'Måles ikke';
-        document.getElementById('batteryPercent').textContent = 'Batteriet måles ikke endnu';
-    } else if (data.battery) {
-        const voltage = data.battery.voltage.toFixed(1);
-        const percentage = data.battery.percentage;
-
-        document.getElementById('batteryVoltage').textContent = `${voltage}V`;
-        document.getElementById('batteryPercent').textContent = `${percentage}%`;
-
-        // Update battery bar
-        const batteryLevel = document.getElementById('batteryLevel');
-        batteryLevel.style.width = `${percentage}%`;
-
-        // Color based on level
-        if (data.battery.isCritical) {
-            batteryLevel.style.background = '#f44336';
-        } else if (data.battery.isLow) {
-            batteryLevel.style.background = '#ff9800';
-        } else {
-            batteryLevel.style.background = 'linear-gradient(90deg, #f44336, #ff9800, #4CAF50)';
-        }
-    }
-
-    // Heading
-    if (data.heading !== undefined) {
-        const heading = Math.round(data.heading);
-        document.getElementById('heading').textContent = `${heading}°`;
-        document.getElementById('compassHeading').textContent = heading;
-        drawCompass(heading);
-    }
-
-    // IMU Status
-    if (data.imu) {
-        updateIMUStatus(data.imu);
-    }
-
-    // Sensors
-    if (data.sensors) {
-        updateSensors(data.sensors);
-    }
-
-    if (data.perimeter) {
-        updatePerimeter(data.perimeter);
-    }
-
-    // Uptime
-    if (data.uptime) {
-        const uptimeSeconds = Math.floor(data.uptime / 1000);
-        const hours = Math.floor(uptimeSeconds / 3600);
-        const minutes = Math.floor((uptimeSeconds % 3600) / 60);
-        const seconds = uptimeSeconds % 60;
-
-        document.getElementById('uptime').textContent =
-            `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-    }
-
-    // Free heap
-    if (data.freeHeap) {
-        document.getElementById('freeHeap').textContent = Math.floor(data.freeHeap / 1024);
-    }
-}
-
-// Perimeterkabel
-
-const PERIMETER_STATES = {
-    INSIDE: 'Inden for kablet',
-    OUTSIDE: 'UDEN FOR kablet',
-    NO_SIGNAL: 'Intet signal',
-    NOT_CALIBRATED: 'Ikke kalibreret',
-    DISABLED: 'Modtageren måler ikke'
+const API_ERRORS = {
+    'Robot in ERROR state - reset the error first': 'Nulstil fejlen først',
+    'Stop the robot first': 'Stop robotten først',
+    'Calibrate the perimeter wire first': 'Kalibrér kablet først',
+    'Perimeter receiver gives no measurements': 'Modtageren måler ikke noget',
+    'No perimeter signal - cannot return to base': 'Der er intet signal fra kablet',
+    'No magnetometer detected': 'Robotten har ikke noget kompas'
 };
 
-let perimeterGuardEnabled = false;
-let perimeterCalibration = null;
-
-function updatePerimeter(perimeter) {
-    const ignored = perimeter.calibrated && !perimeter.guardEnabled ? ' (kablet er slået fra)' : '';
-    document.getElementById('perimeterState').textContent = (PERIMETER_STATES[perimeter.state] || perimeter.state) + ignored;
-
-    const distance = perimeter.hasSignal && perimeter.distanceToCable < 999 ? `, ca. ${perimeter.distanceToCable} cm til kablet` : '';
-    document.getElementById('perimeterSignal').textContent = `${perimeter.signalStrength}%${distance}`;
-    document.getElementById('perimeterSender').textContent =
-        !perimeter.senderConnected ? 'Ingen forbindelse' : (perimeter.senderRunning ? 'Sender' : `Stoppet (${perimeter.senderState})`);
-
-    perimeterGuardEnabled = perimeter.guardEnabled;
-    const guardButton = document.getElementById('btnPerimeterGuard');
-    guardButton.textContent = perimeterGuardEnabled ? 'Slå kabel fra' : 'Slå kabel til';
-    guardButton.disabled = !perimeter.calibrated;
-
-    document.getElementById('btnCalibratePerimeter').disabled = perimeter.calibration === 'RUNNING';
-    if (perimeterCalibration === 'RUNNING' && perimeter.calibration === 'OK') {
-        addLog('info', 'Kablet er kalibreret, og robotten holder sig nu inden for det');
-    } else if (perimeterCalibration === 'RUNNING' && perimeter.calibration === 'FAILED') {
-        addLog('error', 'Kalibrering af kablet mislykkedes. Tænd senderen, og stil fronten 1 meter fra kablet.');
+/** Send en kommando, og fortæl hvordan det gik */
+async function command(url, form, success) {
+    try {
+        const data = await request(url, form || null);
+        if (success) {
+            toast(success);
+        }
+        refreshStatus();
+        return data;
+    } catch (e) {
+        toast(e.message);
+        return null;
     }
-    perimeterCalibration = perimeter.calibration;
 }
 
-function handleCalibratePerimeter() {
-    sendCommand('/api/perimeter/calibrate', 'Kalibrerer kablet, lad robotten stå stille', 'Kablet kan ikke kalibreres');
+let toastTimer = null;
+
+function toast(text) {
+    $('toast').textContent = text;
+    $('toast').classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => $('toast').classList.remove('show'), 4000);
 }
 
-function handlePerimeterGuard() {
-    if (perimeterGuardEnabled && !confirm('Uden kablet kan robotten køre ud af haven. Slå kablet fra?')) {
-        return;
+async function refreshStatus() {
+    try {
+        receiveStatus(await request('/api/status'));
+    } catch (e) {
+        showConnection();
     }
-    const action = perimeterGuardEnabled ? 'disable' : 'enable';
-    sendCommand(`/api/perimeter/${action}`, perimeterGuardEnabled ? 'Kablet er slået fra' : 'Kablet er slået til', 'Kablet kunne ikke ændres');
 }
+
+// ============================================================================
+// STATUS
+// ============================================================================
 
 const STATE_NAMES = {
-    IDLE: 'Klar', MANUAL: 'Manuel kørsel', CALIBRATING: 'Kalibrerer', MOWING: 'Klipper',
-    TURNING: 'Vender', AVOIDING: 'Kører uden om noget', RETURNING: 'Kører hjem',
-    CHARGING: 'Lader', ERROR: 'Fejl'
+    IDLE: 'Klar', MANUAL: 'Du kører selv', CALIBRATING: 'Kalibrerer', MOWING: 'Klipper',
+    TURNING: 'Vender', AVOIDING: 'Kører uden om noget', RETURNING: 'Følger kablet hjem',
+    CHARGING: 'Lader', ERROR: 'Stoppet'
 };
-const ERROR_NAMES = {
-    'Robot tilted': 'Robotten er løftet eller vippet',
-    'Critical battery': 'Batteriet er fladt',
-    'Critical battery voltage': 'Batteriet er fladt'
+const WIRE_STATES = {
+    INSIDE: 'Inden for kablet', OUTSIDE: 'Uden for kablet', NO_SIGNAL: 'Intet signal',
+    NOT_CALIBRATED: 'Ikke kalibreret', DISABLED: 'Modtageren måler ikke'
 };
 
-function stateText(data) {
-    const name = STATE_NAMES[data.state] || data.state;
-    return data.error ? `${name}: ${ERROR_NAMES[data.error] || data.error}` : name;
+function clock(date) {
+    return date.toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' });
 }
 
-// Klipningens fremdrift, og hvad brugeren skal vide lige nu
-let mowingNow = false;
+function duration(minutes) {
+    minutes = Math.round(minutes);
+    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} t ${minutes % 60} min`;
+}
 
-function showMowing(data) {
-    const mowing = data.mowing;
-    const locked = data.cutting && data.cutting.safetyLocked;
-    mowingNow = ['MOWING', 'TURNING', 'AVOIDING'].includes(data.state);
+function meters(cm) {
+    return (Math.abs(cm) / 100).toFixed(1).replace('.', ',') + ' m';
+}
 
-    let hint = mowing.note || '';
-    if (mowing.startsIn > 0) {
-        hint = `Går i gang om ${mowing.startsIn} sekunder. Hold afstand!`;
-    } else if (mowingNow && locked) {
-        hint = 'Kører uden at klippe, fordi kniven er låst.';
-    } else if (data.state === 'IDLE' && locked && !hint) {
-        hint = 'Kniven er låst. Lås den op under Manuel Kontrol, hvis der skal klippes.';
+const isMowing = () => MOWING_STATES.includes(status.state);
+const isBusy = () => isMowing() || status.state === 'RETURNING' || status.state === 'CALIBRATING';
+
+function receiveStatus(data) {
+    const before = status;
+    status = data;
+    lastStatusTime = Date.now();
+
+    showConnection();
+    showError();
+    showState();
+    showDetails();
+    showSetup();
+    if ($('startDialog').open) {
+        showStartDialog();
     }
-    document.getElementById('mowingHint').textContent = hint;
-    document.getElementById('btnStart').textContent = mowing.paused ? 'Fortsæt' : 'Start';
 
-    const minutes = Math.floor(mowing.seconds / 60);
-    document.getElementById('mowingProgress').style.width = `${mowing.percent}%`;
-    document.getElementById('mowingRow').textContent = mowing.active ? `${mowing.row} af ${mowing.rows}` : '-';
-    document.getElementById('mowingPass').textContent = mowing.active ? `${mowing.pass} af ${mowing.passes}` : '-';
-    document.getElementById('mowingArea').textContent = `ca. ${mowing.areaM2.toFixed(0)} m²`;
-    document.getElementById('mowingTime').textContent = `${minutes}:${(mowing.seconds % 60).toString().padStart(2, '0')}`;
-    document.getElementById('tripDistance').textContent = Math.abs(Math.round(data.tripCm));
+    const placing = job => Boolean(job) && !job.canContinueHere;
+    const jobChanged = !before || !before.mowing.job !== !data.mowing.job ||
+        placing(before.mowing.job) !== placing(data.mowing.job) || MOWING_STATES.includes(before.state) !== isMowing();
+    if (jobChanged) {
+        fetchMap();
+        fetchHistory();
+    }
+    if (before && before.uptime > data.uptime) {
+        sendClock(); // Robotten er genstartet, og uret er gået i stå
+    }
+    if (window.onRobotStatus) {
+        window.onRobotStatus(data);
+    }
 }
 
-// Kort over klippet område
-const MAP_COLORS = { 1: '#5b6b5c', 2: '#4CAF50', 3: '#f44336' };
-let mapLoaded = false;
+function showError() {
+    const error = status.state === 'ERROR' ? status.error || 'Ukendt fejl' : '';
+    $('errorCard').classList.toggle('hidden', !error);
+    if (!error || $('errorCard').dataset.error === error) {
+        return;
+    }
+    $('errorCard').dataset.error = error;
+    const help = errorHelp(error);
+    $('errorTitle').textContent = help.title;
+    $('errorSteps').replaceChildren(...help.steps.map(text => element('li', text)));
+    $('errorRaw').textContent = help.title === error ? '' : `Robottens egen besked: ${error}`;
+}
+
+function element(tag, text, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) {
+        node.className = className;
+    }
+    return node;
+}
+
+function showState() {
+    const { mowing, cutting } = status;
+    const job = mowing.job;
+    const active = isMowing();
+    let title = STATE_NAMES[status.state] || status.state;
+    let detail = '';
+
+    if (mowing.startsIn > 0) {
+        title = `Går i gang om ${mowing.startsIn}`;
+        detail = cutting.safetyLocked ? 'Kniven er låst.' : 'Hold afstand. Kniven starter.';
+    } else if (active) {
+        detail = `Række ${mowing.row} af ${mowing.rows}` + (mowing.passes > 1 ? `, omgang ${mowing.pass} af ${mowing.passes}` : '');
+        if (cutting.safetyLocked) {
+            title = 'Prøvekører';
+            detail += '. Kniven er låst.';
+        }
+    } else if (job) {
+        title = status.state === 'IDLE' ? 'Holder pause' : title;
+        detail = `${stopReason(job.reason)} ${job.percent}% er klippet.`;
+    } else if (status.state === 'IDLE' && mowing.note) {
+        title = mowing.note === 'Feltet er færdigt' ? 'Færdig' : title;
+        detail = mowing.note === 'Feltet er færdigt' ? 'Hele plænen er kørt igennem.' : stopReason(mowing.note);
+    } else if (status.state === 'RETURNING') {
+        detail = 'Tryk Stop, når den er hjemme.';
+    }
+
+    $('robotState').textContent = title;
+    $('stateDetail').textContent = detail;
+
+    const percent = active ? mowing.percent : job ? job.percent : 0;
+    const seconds = active || !job ? mowing.seconds : job.seconds;
+    $('progress').classList.toggle('hidden', !active && !job);
+    $('progressFill').style.width = `${percent}%`;
+    $('mowingArea').textContent = `${Math.round(mowing.areaM2)} m²`;
+    $('mowingTime').textContent = duration(Math.floor(seconds / 60));
+    $('mowingLeft').textContent = percent >= 5 && seconds > 60 ? `ca. ${duration(seconds * (100 - percent) / percent / 60)}` : '-';
+
+    showButtons();
+}
+
+function showButtons() {
+    const offline = isOffline();
+    const busy = isBusy();
+    const error = status.state === 'ERROR';
+    const job = status.mowing.job;
+    const moving = busy || status.motors.isMoving || status.cutting.running;
+
+    // Stop må gerne trykkes, selv om forbindelsen er usikker
+    $('btnStop').classList.toggle('hidden', !moving && !(offline && lastStatusTime));
+    $('startButtons').classList.toggle('hidden', busy || error);
+    $('btnResume').classList.toggle('hidden', !job);
+    $('btnStart').textContent = job ? 'Begynd forfra' : 'Start klipning';
+    $('btnStart').classList.toggle('btn-primary', !job);
+    $('btnStart').disabled = $('btnResume').disabled = offline;
+
+    document.querySelectorAll('[data-drive]').forEach(button => button.disabled = offline || busy || error);
+    $('btnBladeLock').disabled = offline || error || busy;
+    $('btnCuttingStart').disabled = offline || error || busy || status.cutting.safetyLocked;
+    $('btnHome').disabled = offline || error || busy || !status.perimeter || !status.perimeter.hasSignal;
+    ['btnCalibrateGyro', 'btnCalibrateMag', 'btnCalibratePerimeter', 'btnInstall'].forEach(id => $(id).disabled = offline || busy);
+    if (installing) {
+        $('btnInstall').disabled = true;
+    }
+}
+
+function wireText(wire) {
+    return (WIRE_STATES[wire.state] || wire.state) + (wire.calibrated && !wire.guardEnabled ? ', slået fra' : '');
+}
+
+function showDetails() {
+    const { battery, cutting, perimeter: wire, sensors, imu, motors } = status;
+
+    $('battery').textContent = battery.available ? `${battery.percentage}%, ${battery.voltage.toFixed(1).replace('.', ',')} V` : 'Måles ikke';
+    const blade = cutting.running ? 'kører' : cutting.safetyLocked ? 'låst' : 'låst op';
+    document.querySelectorAll('.bladeStatus').forEach(node => node.textContent = blade);
+    $('btnBladeLock').textContent = cutting.safetyLocked ? 'Lås kniven op' : 'Lås kniven';
+
+    if (wire) {
+        $('perimeterState').textContent = $('wirePosition').textContent = wireText(wire);
+        const distance = wire.hasSignal && wire.distanceToCable < 999 ? `, ca. ${wire.distanceToCable} cm til kablet` : '';
+        $('wireSignal').textContent = `${wire.signalStrength}%${distance}`;
+        $('wireSender').textContent = !wire.senderConnected ? 'Ingen forbindelse' : wire.senderRunning ? 'Sender' : `Stoppet (${wire.senderState})`;
+        $('btnPerimeterGuard').textContent = wire.guardEnabled ? 'Slå kablet fra' : 'Slå kablet til';
+        $('btnPerimeterGuard').disabled = !wire.calibrated;
+        showWireCalibration(wire.calibration);
+    }
+
+    const cm = value => value > 0 ? Math.round(value) : '-';
+    $('sensors').textContent = `${cm(sensors.left)}, ${cm(sensors.middle)}, ${cm(sensors.right)} cm`;
+    $('heading').textContent = `${Math.round(imu.heading)}°`;
+    $('tilt').textContent = `${Math.round(imu.pitch)}°, ${Math.round(imu.roll)}°`;
+    $('motorCurrent').textContent = `${motors.current.left.toFixed(1)}, ${motors.current.right.toFixed(1)} A`;
+    $('uptime').textContent = duration(status.uptime / 60000);
+    $('freeHeap').textContent = `${Math.floor(status.freeHeap / 1024)} KB`;
+    $('tripDistance').textContent = Math.abs(Math.round(status.tripCm));
+    $('version').textContent = status.version || 'ukendt';
+}
+
+let wireCalibration = null;
+
+function showWireCalibration(state) {
+    if (wireCalibration === 'RUNNING' && state === 'OK') {
+        toast('Kablet er kalibreret og slået til');
+    } else if (wireCalibration === 'RUNNING' && state === 'FAILED') {
+        toast('Kablet blev ikke fundet. Tænd senderen, og stil fronten 1 meter fra kablet.');
+    }
+    wireCalibration = state;
+    $('btnCalibratePerimeter').textContent = state === 'RUNNING' ? 'Kalibrerer' : 'Kalibrér';
+}
+
+// ============================================================================
+// START OG STOP
+// ============================================================================
+
+const HOLD_MS = 1200;
+let resuming = false;
+
+function openStartDialog(resume) {
+    resuming = resume;
+    const here = resume && status.mowing.job.canContinueHere;
+    document.querySelector('input[value="here"]').disabled = !here;
+    document.querySelector(`input[value="${here ? 'here' : 'placed'}"]`).checked = true;
+    $('startBlade').checked = true;
+    showStartDialog();
+    $('startDialog').showModal();
+    $('startDialog').scrollTop = 0;
+}
+
+const startMode = () => resuming ? document.querySelector('input[name="place"]:checked').value : 'new';
+
+// Skiltes i retningen på de fire sider af plænen
+function facing(heading) {
+    const side = ((Math.round(heading / 90) % 4) + 4) % 4;
+    return ['samme vej som ved start', 'til højre, set fra startretningen', 'modsat startretningen', 'til venstre, set fra startretningen'][side];
+}
+
+function placementText(job) {
+    const parts = [];
+    if (Math.abs(job.placeForward) >= 10) {
+        parts.push(`${meters(job.placeForward)} ${job.placeForward > 0 ? 'frem' : 'tilbage'}`);
+    }
+    if (Math.abs(job.placeRight) >= 10) {
+        parts.push(`${meters(job.placeRight)} til ${job.placeRight > 0 ? 'højre' : 'venstre'}`);
+    }
+    const where = parts.length ? `${parts.join(' og ')} fra det sted, hvor den startede` : 'samme sted, som den startede';
+    return `Stil robotten ${where}. Næsen skal pege ${facing(job.placeHeading)}. Stedet er markeret på kortet.`;
+}
+
+function expectedMinutes() {
+    const rows = Math.max(1, Math.round(settings.fieldWidth / settings.rowWidth));
+    const passes = settings.crossPass && rows > 1 ? 2 : 1;
+    const speed = settings.cruiseCmPerSec * settings.motorCruiseSpeed / 133;
+    return rows * settings.fieldLength * passes / speed / 60 * 1.2; // 20% til vendinger
+}
+
+/** Hvad der er godt at vide før start. level: ok, warn eller stop-check (kan ikke starte) */
+function startChecks() {
+    const { battery, imu, perimeter: wire, sensors } = status;
+    const checks = [];
+    const add = (level, text) => checks.push({ level, text });
+
+    if (status.safety && status.safety.problem) {
+        add('stop-check', status.safety.problem);
+    }
+    if (battery.available) {
+        add(battery.isLow ? 'stop-check' : 'ok', `Batteriet til elektronikken er på ${battery.percentage}%`);
+    }
+    if (imu.gyroCalibrated) {
+        add('ok', 'Retningssensoren er klar');
+    } else {
+        add('stop-check', 'Retningssensoren er ikke klar. Mål den under Opsætning');
+    }
+    if (wire && wire.guardEnabled) {
+        add(wire.state === 'INSIDE' ? 'ok' : 'stop-check',
+            wire.state === 'INSIDE' ? 'Robotten er inden for kablet' : `Kablet: ${WIRE_STATES[wire.state] || wire.state}`);
+    } else {
+        add('warn', 'Kablet er ikke i brug. Kun plænens mål og forhindringer holder robotten inde');
+    }
+    const nearest = Math.min(...[sensors.left, sensors.middle, sensors.right].filter(value => value > 0), 999);
+    if (settings && nearest < settings.obstacleThreshold) {
+        add('warn', `Der står noget ${Math.round(nearest)} cm foran robotten`);
+    }
+    if (settings && !speedMeasured()) {
+        add('warn', 'Farten er ikke målt, så rækkerne kan passe dårligt');
+    }
+    return checks;
+}
+
+function showStartDialog() {
+    const job = status.mowing.job;
+    if (resuming && !job || isBusy() || status.state === 'ERROR') {
+        $('startDialog').close();
+        return;
+    }
+    const mode = startMode();
+
+    $('startTitle').textContent = resuming ? `Fortsæt ved ${job.percent}%` : 'Start en ny klipning';
+    $('resumeChoice').classList.toggle('hidden', !resuming);
+    let placement = '';
+    if (mode === 'placed') {
+        placement = placementText(job);
+    } else if (mode === 'here') {
+        placement = `Den fortsætter, hvor den slap, omkring række ${job.row} af ${job.rows}.`;
+    } else if (settings) {
+        placement = `Stil robotten i plænens hjørne med næsen langs den lange side. Den klipper ${meters(settings.fieldLength)} frem og ` +
+            `${meters(settings.fieldWidth)} til ${settings.fieldLeft ? 'venstre' : 'højre'}. Det tager ca. ${duration(expectedMinutes())}.`;
+    }
+    $('startPlacement').textContent = placement;
+
+    const checks = startChecks();
+    $('startChecks').replaceChildren(...checks.map(check => element('li', check.text, check.level)));
+    $('btnHoldStart').disabled = isOffline() || checks.some(check => check.level === 'stop-check');
+    $('holdText').textContent = $('startBlade').checked ? 'Hold nede: start med kniv' : 'Hold nede: prøvekør uden kniv';
+}
+
+let holdTimer = null;
+
+function beginHold(event) {
+    event.preventDefault();
+    if ($('btnHoldStart').disabled || holdTimer) {
+        return;
+    }
+    $('btnHoldStart').classList.add('holding');
+    holdTimer = setTimeout(() => {
+        cancelHold();
+        $('startDialog').close();
+        command('/api/start', { mode: startMode(), blade: $('startBlade').checked ? 1 : 0 });
+    }, HOLD_MS);
+}
+
+function cancelHold() {
+    clearTimeout(holdTimer);
+    holdTimer = null;
+    $('btnHoldStart').classList.remove('holding');
+}
+
+// Stop er det eneste, der prøves igen af sig selv
+async function stopRobot() {
+    driveId++;
+    cuttingId++;
+    for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+            await request('/api/stop', null, 1500);
+            toast('Robotten er stoppet, og kniven er låst');
+            refreshStatus();
+            return;
+        } catch (e) {
+            toast('Stop er ikke nået frem. Prøver igen');
+            await pause(300);
+        }
+    }
+    toast('Stop nåede ikke frem. Gå hen til robotten');
+}
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// ============================================================================
+// KØR SELV
+// ============================================================================
+
+const DRIVE_REPEAT_MS = 300;    // Robotten stopper selv efter 1 sekund uden kommando
+const CUTTING_REPEAT_MS = 1000; // Kniven stopper selv efter 3 sekunder uden kommando
+let driveId = 0;                // Skifter ved hver ny kørsel og hvert stop
+let cuttingId = 0;
+
+async function drive(direction) {
+    const id = ++driveId;
+    try {
+        while (id === driveId) {
+            await request(`/api/manual/${direction}`, { speed: $('manualSpeed').value }, 2000);
+            await pause(DRIVE_REPEAT_MS);
+        }
+    } catch (e) {
+        if (id === driveId) {
+            toast(e.message);
+            stopDriving();
+        }
+    }
+}
+
+async function stopDriving() {
+    const id = ++driveId;
+    await request('/api/manual/stop', null, 1500).catch(() => {});
+    // En kommando der var undervejs, kan være nået frem efter stop
+    await pause(150);
+    if (id === driveId) {
+        request('/api/manual/stop', null, 1500).catch(() => {});
+    }
+}
+
+function setupHoldToDrive() {
+    document.querySelectorAll('[data-drive]').forEach(button => {
+        let held = false;
+        const release = () => {
+            if (held) {
+                held = false;
+                stopDriving();
+            }
+        };
+        button.addEventListener('pointerdown', event => {
+            event.preventDefault();
+            button.setPointerCapture(event.pointerId);
+            held = true;
+            drive(button.dataset.drive);
+        });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(name => button.addEventListener(name, release));
+        button.addEventListener('contextmenu', event => event.preventDefault());
+    });
+
+    // Piletaster på en computer
+    const keys = { ArrowUp: 'forward', ArrowDown: 'backward', ArrowLeft: 'left', ArrowRight: 'right' };
+    let activeKey = null;
+    const releaseKey = () => {
+        if (activeKey) {
+            activeKey = null;
+            stopDriving();
+        }
+    };
+    document.addEventListener('keydown', event => {
+        if (currentView !== 'koer' || !keys[event.key] || event.target.tagName === 'INPUT' || $('startDialog').open) {
+            return;
+        }
+        event.preventDefault();
+        if (!event.repeat && !isBusy() && status.state !== 'ERROR') {
+            activeKey = event.key;
+            drive(keys[event.key]);
+        }
+    });
+    document.addEventListener('keyup', event => event.key === activeKey && releaseKey());
+    window.addEventListener('blur', releaseKey);
+}
+
+async function runBlade() {
+    const id = ++cuttingId;
+    try {
+        while (id === cuttingId) {
+            await request('/api/cutting/start', null, 2000);
+            await pause(CUTTING_REPEAT_MS);
+        }
+    } catch (e) {
+        // Start ikke kniven igen af sig selv, når forbindelsen kommer tilbage
+        if (id === cuttingId) {
+            cuttingId++;
+            toast(`Kniven stopper: ${e.message}`);
+        }
+    }
+}
+
+function toggleBladeLock() {
+    if (!status.cutting.safetyLocked) {
+        cuttingId++;
+        command('/api/cutting/lock', null, 'Kniven er låst');
+    } else if (confirm('Lås kniven op? Hold mennesker og dyr væk.')) {
+        command('/api/cutting/unlock', null, 'Kniven er låst op');
+    }
+}
+
+function driveHome() {
+    if (confirm('Robotten begynder at køre med det samme, uden kniv. Er der fri bane?')) {
+        command('/api/return-to-base', null, 'Robotten kører til kablet');
+    }
+}
+
+// ============================================================================
+// KORT
+// ============================================================================
+
+const MAP_COLORS = { 1: '--map-driven', 2: '--map-cut', 3: '--map-obstacle' };
 let fetchingMap = false;
+let lastMap = null;
 
 async function fetchMap() {
-    // Hent kun igen mens kortet ændrer sig
-    if (fetchingMap || (mapLoaded && !mowingNow)) {
+    if (fetchingMap) {
         return;
     }
     fetchingMap = true;
     try {
-        const response = await fetch('/api/map');
-        if (response.ok) {
-            drawMap(await response.json());
-            mapLoaded = true;
-        }
-    } catch(e) {
-        console.error('Error fetching map:', e);
+        lastMap = await request('/api/map');
+        drawMap();
+    } catch (e) {
+        // Næste hentning prøver igen
     } finally {
         fetchingMap = false;
     }
 }
 
-function drawMap(map) {
-    const canvas = document.getElementById('mapCanvas');
+function drawMap() {
+    if (!lastMap) {
+        return;
+    }
+    const map = lastMap;
+    const canvas = $('mapCanvas');
     const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#1a1a1a';
+    const color = name => getComputedStyle(document.documentElement).getPropertyValue(name);
+    ctx.fillStyle = color('--map-bg');
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    // Efter en genstart ved robotten ikke, hvor den står. Vis hvor den skal stilles.
+    const job = status && status.mowing.job;
+    const place = job && !job.canContinueHere ? job : null;
+    $('legendPlace').classList.toggle('hidden', !place);
+
     if (map.rows.length === 0) {
-        ctx.fillStyle = '#888';
-        ctx.font = '16px Arial';
+        ctx.fillStyle = color('--muted');
+        ctx.font = '26px -apple-system, system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Kortet tegnes, når robotten klipper', canvas.width / 2, canvas.height / 2);
+        ctx.fillText('Kortet tegnes, når robotten kører', canvas.width / 2, canvas.height / 2);
         return;
     }
 
     const rows = map.rows.length, cols = map.rows[0].length;
-    const size = Math.min((canvas.width - 20) / cols, (canvas.height - 20) / rows, 24);
+    const size = Math.min((canvas.width - 60) / cols, (canvas.height - 60) / rows, 40);
     const left = (canvas.width - cols * size) / 2;
     const bottom = (canvas.height + rows * size) / 2;
+    const toX = right => left + (right - map.right) / map.cell * size;
+    const toY = forward => bottom - (forward - map.forward) / map.cell * size;
 
     map.rows.forEach((cells, row) => {
         for (let col = 0; col < cols; col++) {
-            const color = MAP_COLORS[cells[col]];
-            if (color) {
-                ctx.fillStyle = color;
+            if (MAP_COLORS[cells[col]]) {
+                ctx.fillStyle = color(MAP_COLORS[cells[col]]);
                 ctx.fillRect(left + col * size, bottom - (row + 1) * size, size + 0.5, size + 0.5);
             }
         }
     });
 
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(left + (map.robot.right - map.right) / map.cell * size,
-            bottom - (map.robot.forward - map.forward) / map.cell * size, 6, 0, 2 * Math.PI);
-    ctx.fill();
-}
-
-async function handleSpeedFinish() {
-    const measured = Number(document.getElementById('measuredDistance').value);
-    try {
-        const response = await fetch('/api/calibrate/speed/finish', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `measured=${measured}`
-        });
-        const data = await response.json();
-        if (response.ok) {
-            document.getElementById('cruiseSpeed').textContent = data.cruiseCmPerSec.toFixed(1);
-            addLog('info', `Farten er målt til ${data.cruiseCmPerSec.toFixed(1)} cm/s`);
-        } else {
-            addLog('error', data.error);
-        }
-    } catch(e) {
-        addLog('error', 'Farten blev ikke gemt: ' + e.message);
-    }
-}
-
-// Update sensor visualization
-function updateSensors(sensors) {
-    const left = sensors.left || 0;
-    const middle = sensors.middle || 0;
-    const right = sensors.right || 0;
-
-    document.getElementById('sensorLeft').textContent = Math.round(left);
-    document.getElementById('sensorMiddle').textContent = Math.round(middle);
-    document.getElementById('sensorRight').textContent = Math.round(right);
-
-    drawSensors(left, middle, right);
-}
-
-// Draw sensor visualization
-function drawSensors(left, middle, right) {
-    const ctx = sensorCtx;
-    const width = sensorCanvas.width;
-    const height = sensorCanvas.height;
-
-    // Clear canvas
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(0, 0, width, height);
-
-    // Robot position (center bottom)
-    const robotX = width / 2;
-    const robotY = height - 30;
-    const robotSize = 30;
-
-    // Draw robot
-    ctx.fillStyle = '#4CAF50';
-    ctx.fillRect(robotX - robotSize/2, robotY - robotSize/2, robotSize, robotSize);
-
-    // Draw sensor beams
-    const maxDistance = 200; // cm
-    const scale = (height - 50) / maxDistance;
-
-    // Left sensor
-    drawSensorBeam(ctx, robotX - 15, robotY - 10, -30, left, scale);
-
-    // Middle sensor
-    drawSensorBeam(ctx, robotX, robotY - 15, 0, middle, scale);
-
-    // Right sensor
-    drawSensorBeam(ctx, robotX + 15, robotY - 10, 30, right, scale);
-}
-
-// Draw individual sensor beam
-function drawSensorBeam(ctx, x, y, angle, distance, scale) {
-    const maxDist = 200;
-    const dist = Math.min(distance, maxDist);
-    const length = dist * scale;
-
-    const angleRad = (angle - 90) * Math.PI / 180;
-    const endX = x + Math.cos(angleRad) * length;
-    const endY = y + Math.sin(angleRad) * length;
-
-    // Color based on distance
-    let color;
-    if (dist < 30) {
-        color = '#f44336'; // Red - obstacle close
-    } else if (dist < 50) {
-        color = '#ff9800'; // Orange - warning
-    } else {
-        color = '#4CAF50'; // Green - clear
-    }
-
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(endX, endY);
-    ctx.stroke();
-
-    // Draw obstacle marker if detected
-    if (dist > 0 && dist < maxDist) {
-        ctx.fillStyle = color;
+    if (place) {
+        ctx.save();
+        ctx.translate(toX(place.placeRight), toY(place.placeForward));
+        ctx.rotate(place.placeHeading * Math.PI / 180);
+        ctx.fillStyle = color('--map-place');
+        ctx.strokeStyle = color('--map-bg');
+        ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.arc(endX, endY, 5, 0, 2 * Math.PI);
+        ctx.moveTo(0, -26);
+        ctx.lineTo(18, 20);
+        ctx.lineTo(0, 10);
+        ctx.lineTo(-18, 20);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fill();
+        ctx.restore();
+    } else {
+        ctx.fillStyle = color('--map-robot');
+        ctx.strokeStyle = color('--map-bg');
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(toX(map.robot.right), toY(map.robot.forward), 11, 0, 2 * Math.PI);
+        ctx.stroke();
         ctx.fill();
     }
 }
 
-// Draw compass
-function drawCompass(heading) {
-    const ctx = compassCtx;
-    const width = compassCanvas.width;
-    const height = compassCanvas.height;
-    const centerX = width / 2;
-    const centerY = height / 2;
-    const radius = Math.min(width, height) / 2 - 20;
+// ============================================================================
+// HISTORIK
+// ============================================================================
 
-    // Clear canvas
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(0, 0, width, height);
-
-    // Draw compass circle
-    ctx.strokeStyle = '#404040';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI);
-    ctx.stroke();
-
-    // Draw cardinal directions
-    ctx.fillStyle = '#888';
-    ctx.font = '14px Arial';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    ctx.fillText('N', centerX, centerY - radius - 10);
-    ctx.fillText('S', centerX, centerY + radius + 10);
-    ctx.fillText('Ø', centerX + radius + 10, centerY);
-    ctx.fillText('V', centerX - radius - 10, centerY);
-
-    // Draw heading arrow
-    const headingRad = (heading - 90) * Math.PI / 180;
-    const arrowX = centerX + Math.cos(headingRad) * (radius - 10);
-    const arrowY = centerY + Math.sin(headingRad) * (radius - 10);
-
-    ctx.strokeStyle = '#4CAF50';
-    ctx.fillStyle = '#4CAF50';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(centerX, centerY);
-    ctx.lineTo(arrowX, arrowY);
-    ctx.stroke();
-
-    // Arrow head
-    ctx.beginPath();
-    ctx.arc(arrowX, arrowY, 6, 0, 2 * Math.PI);
-    ctx.fill();
-}
-
-// Add log entry
-function addLog(level, message) {
-    const logsContainer = document.getElementById('logs');
-    const logEntry = document.createElement('div');
-    logEntry.className = `log-entry ${level.toLowerCase()}`;
-
-    const timestamp = new Date().toLocaleTimeString();
-    logEntry.textContent = `[${timestamp}] [${level.toUpperCase()}] ${message}`;
-
-    logsContainer.appendChild(logEntry);
-
-    // Auto-scroll if enabled
-    if (autoScroll) {
-        logsContainer.scrollTop = logsContainer.scrollHeight;
-    }
-
-    // Limit log entries to 100
-    while (logsContainer.children.length > 100) {
-        logsContainer.removeChild(logsContainer.firstChild);
-    }
-}
-
-// Clear logs
-function clearLogs() {
-    document.getElementById('logs').innerHTML = '';
-    addLog('info', 'Logs ryddet');
-}
-
-// Control button handlers
-async function sendCommand(url, successText, errorText) {
+async function fetchHistory() {
     try {
-        const response = await fetch(url, { method: 'POST' });
-        if (response.ok) {
-            addLog('info', successText);
-        } else {
-            const data = await response.json().catch(() => ({}));
-            addLog('error', `${errorText}: ${data.error || response.status}`);
-        }
-    } catch(e) {
-        addLog('error', `${errorText}: ${e.message}`);
+        const data = await request('/api/history');
+        historyEntries = data.entries;
+        showHistory(data);
+        showSetup();
+    } catch (e) {
+        // Næste hentning prøver igen
     }
 }
 
-function handleStart() { sendCommand('/api/start', 'Start kommando sendt', 'Fejl ved start'); }
-function handleStop() {
-    driveId++; // Stop også en manuel kørsel der er i gang
-    driving = false;
-    cuttingId++;
-    sendCommand('/api/stop', 'Stop kommando sendt', 'Fejl ved stop');
+function showHistory(data) {
+    $('bladeHours').textContent = duration(data.bladeMinutes);
+
+    const entries = data.entries;
+    const area = entries.reduce((sum, entry) => sum + entry.areaM2, 0);
+    const minutes = entries.reduce((sum, entry) => sum + entry.minutes, 0);
+    $('historySummary').textContent = entries.length ?
+        `${entries.length === 1 ? 'Én klipning' : `${entries.length} klipninger`}, ${area} m² på ${duration(minutes)}.` :
+        'Her kommer datoen, tiden og arealet, når robotten har klippet.';
+
+    $('historyList').replaceChildren(...entries.map(entry => {
+        const item = document.createElement('li');
+        const date = entry.startedAt ? new Date(entry.startedAt * 1000) : null;
+        const line = document.createElement('div');
+        line.append(
+            element('strong', date ? `${date.toLocaleDateString('da-DK', { weekday: 'short', day: 'numeric', month: 'short' })} kl. ${clock(date)}` : 'Ukendt dato'),
+            element('span', `${entry.areaM2} m², ${duration(entry.minutes)}`));
+        const result = entry.finished ? 'Færdig.' : `Nåede ${entry.percent}%. ${stopReason(entry.reason)}`;
+        item.append(line, element('p', result + (entry.blade ? '' : ' Uden kniv.'), 'hint'));
+        return item;
+    }));
 }
-function handlePause() { sendCommand('/api/pause', 'Pause kommando sendt', 'Fejl ved pause'); }
-function handleResetError() { sendCommand('/api/reset-error', 'Fejl nulstillet', 'Kunne ikke nulstille fejl'); }
+
+function bladeReplaced() {
+    if (confirm('Nulstil knivens timer?')) {
+        command('/api/blade/replaced', null, 'Knivens timer er nulstillet').then(() => setTimeout(fetchHistory, 300));
+    }
+}
+
+// ============================================================================
+// OPSÆTNING
+// ============================================================================
+
+const speedMeasured = () => settings.cruiseCmPerSec !== 20; // 20 cm/s er et gæt fra Config.h
+
+function showSetup() {
+    if (!status || !settings) {
+        return;
+    }
+    const wire = status.perimeter;
+    const done = {
+        gyro: status.imu.gyroCalibrated && (!status.imu.hasMagnetometer || status.imu.magCalibrated),
+        speed: speedMeasured(),
+        lawn: settings.fieldLength !== 500 || settings.fieldWidth !== 500,
+        wire: Boolean(wire && wire.calibrated && wire.guardEnabled),
+        trial: historyEntries.length > 0 || Boolean(status.mowing.job)
+    };
+    for (const step in done) {
+        $(`step-${step}`).classList.toggle('done', done[step]);
+    }
+    const missing = Object.values(done).filter(value => !value).length;
+    $('setupSummary').textContent = missing ? `${missing} af 5 trin mangler. Tag dem i rækkefølge.` : 'Alt er sat op.';
+    $('magPart').classList.toggle('hidden', !status.imu.hasMagnetometer);
+}
 
 function showSettings(data) {
-    document.getElementById('obstacleThreshold').value = data.obstacleThreshold;
-    document.getElementById('rowWidth').value = data.rowWidth;
-    document.getElementById('motorSpeed').value = data.motorCruiseSpeed;
-    document.getElementById('motorSpeedValue').textContent = data.motorCruiseSpeed;
-    document.getElementById('fieldLength').value = data.fieldLength / 100;
-    document.getElementById('fieldWidth').value = data.fieldWidth / 100;
-    document.getElementById('fieldLeft').value = String(data.fieldLeft);
-    document.getElementById('crossPass').checked = data.crossPass;
-    document.getElementById('maxMinutes').value = data.maxMinutes;
-    document.getElementById('cruiseSpeed').textContent = data.cruiseCmPerSec.toFixed(1);
+    settings = data;
+    $('obstacleThreshold').value = data.obstacleThreshold;
+    $('rowWidth').value = data.rowWidth;
+    $('motorSpeed').value = data.motorCruiseSpeed;
+    $('fieldLength').value = data.fieldLength / 100;
+    $('fieldWidth').value = data.fieldWidth / 100;
+    $('fieldLeft').value = String(data.fieldLeft);
+    $('crossPass').checked = data.crossPass;
+    $('maxMinutes').value = data.maxMinutes;
+    $('cruiseSpeed').textContent = data.cruiseCmPerSec.toFixed(1).replace('.', ',');
+    showSetup();
 }
 
 async function loadSettings() {
     try {
-        const response = await fetch('/api/settings');
-        if (response.ok) {
-            showSettings(await response.json());
-        }
-    } catch(e) {
-        addLog('error', 'Kunne ikke hente indstillinger');
+        showSettings(await request('/api/settings'));
+    } catch (e) {
+        setTimeout(loadSettings, 3000);
     }
 }
 
-// Save settings
-async function handleSaveSettings() {
+async function saveSettings() {
     const body = {
-        obstacleThreshold: Number(document.getElementById('obstacleThreshold').value),
-        rowWidth: Number(document.getElementById('rowWidth').value),
-        motorCruiseSpeed: Number(document.getElementById('motorSpeed').value),
-        fieldLength: Math.round(Number(document.getElementById('fieldLength').value) * 100),
-        fieldWidth: Math.round(Number(document.getElementById('fieldWidth').value) * 100),
-        fieldLeft: document.getElementById('fieldLeft').value === 'true',
-        crossPass: document.getElementById('crossPass').checked,
-        maxMinutes: Number(document.getElementById('maxMinutes').value)
+        obstacleThreshold: Number($('obstacleThreshold').value),
+        rowWidth: Number($('rowWidth').value),
+        motorCruiseSpeed: Number($('motorSpeed').value),
+        fieldLength: Math.round(Number($('fieldLength').value) * 100),
+        fieldWidth: Math.round(Number($('fieldWidth').value) * 100),
+        fieldLeft: $('fieldLeft').value === 'true',
+        crossPass: $('crossPass').checked,
+        maxMinutes: Number($('maxMinutes').value)
     };
-
     try {
         const response = await fetch('/api/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body)
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(4000)
         });
-
-        if (response.ok) {
-            showSettings(await response.json()); // Robotten kan have begrænset værdierne
-            addLog('info', 'Indstillinger gemt');
-        } else {
-            addLog('error', 'Indstillinger blev ikke gemt');
+        if (!response.ok) {
+            throw new Error();
         }
-    } catch(e) {
-        addLog('error', 'Fejl ved gem indstillinger');
+        showSettings(await response.json()); // Robotten kan have begrænset værdierne
+        toast('Gemt på robotten');
+    } catch (e) {
+        toast('Indstillingerne blev ikke gemt');
     }
 }
 
-// Manual Control Functions
-
-const DRIVE_NAMES = {
-    forward: 'Kører fremad',
-    backward: 'Kører tilbage',
-    left: 'Drejer til venstre',
-    right: 'Drejer til højre'
-};
-const DRIVE_REPEAT_MS = 300; // Robotten stopper selv efter 1 sekund uden kommando
-
-let driveId = 0; // Skifter ved hver ny kørsel eller stop
-let driving = false;
-
-async function sendDrive(action, speed) {
-    const response = await fetch(`/api/manual/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `speed=${speed}`,
-        signal: AbortSignal.timeout(2000)
-    });
-    if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${response.status}`);
+async function saveSpeed() {
+    const data = await command('/api/calibrate/speed/finish', { measured: $('measuredDistance').value });
+    if (data) {
+        showSettings(data);
+        toast(`Farten er gemt: ${data.cruiseCmPerSec.toFixed(1).replace('.', ',')} cm/s`);
     }
 }
 
-async function startDriving(action) {
-    const id = ++driveId;
-    driving = true;
-    const speed = document.getElementById('manualSpeed').value;
-    addLog('info', `${DRIVE_NAMES[action]} med hastighed ${speed}`);
+function togglePerimeterGuard() {
+    const enabled = status.perimeter.guardEnabled;
+    if (!enabled || confirm('Uden kablet kan robotten køre ud af haven. Slå kablet fra?')) {
+        command(`/api/perimeter/${enabled ? 'disable' : 'enable'}`, null, enabled ? 'Kablet er slået fra' : 'Kablet er slået til');
+    }
+}
 
+/** Telefonen stiller robottens ur, så historikken får datoer */
+function sendClock() {
+    request('/api/time', { epoch: Math.floor(Date.now() / 1000) }).catch(() => {});
+}
+
+// ============================================================================
+// OPDATERING
+// ============================================================================
+
+const RELEASE_URL = 'https://api.github.com/repos/joachimth/RobotMower/releases/tags/latest';
+let installing = false;
+
+async function checkUpdate() {
+    $('updateDownloads').replaceChildren();
+    $('updateResult').textContent = 'Søger';
     try {
-        while (id === driveId) {
-            await sendDrive(action, speed);
-            if (id !== driveId) {
-                break;
-            }
-            await new Promise(resolve => setTimeout(resolve, DRIVE_REPEAT_MS));
+        const response = await fetch(RELEASE_URL, { signal: AbortSignal.timeout(10000) });
+        const release = await response.json();
+        const assets = release.assets.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const web = assets.find(asset => asset.name.endsWith('-littlefs.bin'));
+        const firmware = web && assets.find(asset => asset.name === web.name.replace('-littlefs', ''));
+        if (!firmware) {
+            throw new Error();
         }
-    } catch(e) {
-        addLog('error', 'Fejl ved manuel kørsel: ' + e.message);
-        if (id === driveId) {
-            driveId++;
-            driving = false;
-        }
-    }
-
-    // En kommando der var undervejs kan være nået frem efter stop
-    if (!driving) {
-        fetch('/api/manual/stop', { method: 'POST' }).catch(() => {});
-    }
-}
-
-function handleManualForward() { startDriving('forward'); }
-function handleManualBackward() { startDriving('backward'); }
-function handleManualLeft() { startDriving('left'); }
-function handleManualRight() { startDriving('right'); }
-
-async function handleManualStop() {
-    driveId++;
-    driving = false;
-    try {
-        const response = await fetch('/api/manual/stop', { method: 'POST' });
-        if (response.ok) {
-            addLog('info', 'Stoppet');
-        } else {
-            addLog('error', 'Fejl ved stop kommando');
-        }
-    } catch(e) {
-        addLog('error', 'Fejl ved stop kommando: ' + e.message);
-    }
-}
-
-const CUTTING_REPEAT_MS = 1000; // Robotten stopper selv kniven efter 3 sekunder uden kommando
-let cuttingId = 0;
-let bladeLocked = true;
-
-async function handleCuttingStart() {
-    const id = ++cuttingId;
-    let started = false;
-
-    while (id === cuttingId) {
-        try {
-            const response = await fetch('/api/cutting/start', {
-                method: 'POST',
-                signal: AbortSignal.timeout(2000)
-            });
-            if (id !== cuttingId) {
-                return;
-            }
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                addLog(started ? 'warn' : 'error', 'Klippemotor kører ikke: ' + (data.error || response.status));
-                return;
-            }
-            if (!started) {
-                addLog('info', 'Klippemotor startet');
-                started = true;
-            }
-        } catch(e) {
-            // Start ikke kniven igen af sig selv når forbindelsen kommer tilbage
-            addLog('error', 'Ingen kontakt - kniven stopper selv: ' + e.message);
+        const version = firmware.name.replace(/^RobotMower-|\.bin$/g, '');
+        if (version === status.version) {
+            $('updateResult').textContent = 'Du har den nyeste version.';
             return;
         }
-        await new Promise(resolve => setTimeout(resolve, CUTTING_REPEAT_MS));
+        const date = new Date(firmware.created_at).toLocaleDateString('da-DK', { day: 'numeric', month: 'long', year: 'numeric' });
+        $('updateResult').textContent = `Nyeste version er ${version} fra ${date}. Hent begge filer, og vælg dem herunder.`;
+        $('updateDownloads').replaceChildren(...[[firmware, 'Hent firmware'], [web, 'Hent webinterface']].map(([asset, text]) => {
+            const link = element('a', text, 'btn');
+            link.href = asset.browser_download_url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            return link;
+        }));
+    } catch (e) {
+        $('updateResult').textContent = 'Kunne ikke spørge GitHub. Telefonen skal have internet.';
     }
 }
 
-function handleCuttingStop() {
-    cuttingId++;
-    sendCommand('/api/cutting/stop', 'Kniven er stoppet og låst', 'Fejl ved stop af klippemotor');
+/** Send en fil til robotten. more: vent med at genstarte, der kommer en fil mere. */
+function uploadFile(file, more, onProgress) {
+    return new Promise((resolve, reject) => {
+        const form = new FormData();
+        form.append('update', file, file.name);
+        const upload = new XMLHttpRequest();
+        upload.open('POST', more ? '/update?more=1' : '/update');
+        upload.setRequestHeader('Authorization', 'Basic ' + btoa(`admin:${$('updatePassword').value}`));
+        upload.upload.onprogress = event => onProgress(event.loaded / event.total);
+        upload.onload = () => upload.status === 200 ? resolve() :
+            reject(new Error(upload.status === 401 ? 'Forkert kodeord' : 'Robotten afviste filen'));
+        upload.onerror = () => reject(new Error('Forbindelsen blev afbrudt'));
+        upload.send(form);
+    });
 }
 
-function handleBladeLock() {
-    if (!bladeLocked) {
-        handleCuttingStop();
+async function installUpdate() {
+    const files = [...$('updateFiles').files];
+    const web = files.find(file => /^RobotMower-.*-littlefs.*\.bin$/.test(file.name));
+    const firmware = files.find(file => /^RobotMower-.*\.bin$/.test(file.name) && file !== web);
+    const version = file => file.name.replace(/^RobotMower-/, '').replace(/(-littlefs)?( ?\(\d+\)| \d+)?\.bin$/, '');
+    if (files.length !== 2 || !web || !firmware) {
+        $('updateStatus').textContent = 'Vælg de to filer, der begynder med RobotMower. Den ene har littlefs i navnet.';
         return;
     }
-    if (confirm('Lås kniven op? Den starter, når du trykker Start. Hold mennesker og dyr væk.')) {
-        sendCommand('/api/cutting/unlock', 'Kniven er låst op', 'Kniven kunne ikke låses op');
-    }
-}
-
-function showBlade(cutting) {
-    bladeLocked = cutting.safetyLocked;
-    document.getElementById('bladeStatus').textContent =
-        cutting.running ? 'Kører' : (bladeLocked ? 'Låst' : 'Låst op');
-    document.getElementById('btnBladeLock').textContent = bladeLocked ? 'Lås kniven op' : 'Lås kniven';
-}
-
-// Keyboard Control Handler
-function handleKeyboardControl(event) {
-    // Prevent keyboard control if typing in an input field
-    if (event.target.tagName === 'INPUT' || event.target.tagName === 'SELECT' || event.target.tagName === 'TEXTAREA') {
+    if (version(web) !== version(firmware)) {
+        $('updateStatus').textContent = 'De to filer er ikke fra samme version.';
         return;
     }
 
-    if (event.key.startsWith('Arrow')) {
-        event.preventDefault();
-        if (event.repeat) {
-            return; // Tasten holdes stadig nede
-        }
-        activeArrowKey = event.key;
-    }
-
-    switch(event.key) {
-        case 'ArrowUp':
-            event.preventDefault();
-            handleManualForward();
-            break;
-        case 'ArrowDown':
-            event.preventDefault();
-            handleManualBackward();
-            break;
-        case 'ArrowLeft':
-            event.preventDefault();
-            handleManualLeft();
-            break;
-        case 'ArrowRight':
-            event.preventDefault();
-            handleManualRight();
-            break;
-        case ' ':
-            event.preventDefault();
-            handleManualStop();
-            break;
-    }
-}
-
-// ========== IMU Kalibrering Funktioner ==========
-
-// Update IMU status badges
-function updateIMUStatus(imu) {
-    const magStatus = document.getElementById('magStatus');
-    const gyroStatus = document.getElementById('gyroStatus');
-
-    // Magnetometer status
-    if (!imu.hasMagnetometer) {
-        magStatus.textContent = 'Ikke fundet';
-        magStatus.className = 'status-badge status-error';
-    } else if (imu.magCalibrated) {
-        magStatus.textContent = 'Kalibreret';
-        magStatus.className = 'status-badge status-ok';
-    } else {
-        magStatus.textContent = 'Ikke kalibreret';
-        magStatus.className = 'status-badge status-warning';
-    }
-
-    // Gyro status
-    if (imu.gyroCalibrated) {
-        gyroStatus.textContent = 'Kalibreret';
-        gyroStatus.className = 'status-badge status-ok';
-    } else {
-        gyroStatus.textContent = 'Ikke kalibreret';
-        gyroStatus.className = 'status-badge status-warning';
-    }
-
-    // Disable mag calibration button if no magnetometer
-    const btnCalibrateMag = document.getElementById('btnCalibrateMag');
-    if (!imu.hasMagnetometer) {
-        btnCalibrateMag.disabled = true;
-        btnCalibrateMag.title = 'Magnetometer ikke tilgængelig';
-    } else {
-        btnCalibrateMag.disabled = false;
-        btnCalibrateMag.title = '';
-    }
-}
-
-// Handle Gyro Calibration
-async function handleCalibrateGyro() {
-    if (calibrationInProgress) return;
-
-    showCalibrationModal(
-        'Gyro Kalibrering',
-        'Hold robotten HELT STILLE under kalibreringen!',
-        5 // 5 sekunder for gyro
-    );
-
+    installing = true;
+    showButtons();
+    $('updateProgress').classList.remove('hidden');
+    const total = web.size + firmware.size;
+    let sent = 0;
+    const progress = file => part => $('updateProgressFill').style.width = `${(sent + part * file.size) / total * 100}%`;
+    const before = status.uptime;
     try {
-        const response = await fetch('/api/calibrate', { method: 'POST' });
-        if (response.ok) {
-            addLog('info', 'Gyro kalibrering startet');
-        } else {
-            const data = await response.json().catch(() => ({}));
-            hideCalibrationModal();
-            addLog('error', data.error || 'Fejl ved start af gyro kalibrering');
+        $('updateStatus').textContent = 'Sender webinterfacet. Bliv på siden.';
+        await uploadFile(web, true, progress(web));
+        sent = web.size;
+        $('updateStatus').textContent = 'Sender firmwaren. Bliv på siden.';
+        await uploadFile(firmware, false, progress(firmware));
+        $('updateStatus').textContent = 'Robotten genstarter. Lad den stå stille.';
+        for (let i = 0; i < 30; i++) {
+            await pause(2000);
+            const data = await request('/api/status', undefined, 1500).catch(() => null);
+            if (data && data.uptime < before) {
+                location.reload();
+                return;
+            }
         }
-    } catch(e) {
-        hideCalibrationModal();
-        addLog('error', 'Fejl ved gyro kalibrering: ' + e.message);
+        $('updateStatus').textContent = 'Robotten svarer ikke endnu. Sluk og tænd den, hvis det varer ved.';
+    } catch (e) {
+        $('updateStatus').textContent = `${e.message}. Robotten kører stadig med den gamle firmware. Prøv igen.`;
     }
+    installing = false;
+    showButtons();
 }
 
-// Handle Magnetometer Calibration
-async function handleCalibrateMag() {
-    if (calibrationInProgress) return;
+// ============================================================================
+// LOG
+// ============================================================================
 
-    showCalibrationModal(
-        'Magnetometer Kalibrering',
-        'ROTER robotten LANGSOMT i ALLE retninger!\n\nDrej 360° vandret, og vip den frem/tilbage og side til side for at dække alle orienteringer.',
-        30 // 30 sekunder for magnetometer
-    );
-
+async function fetchLogs() {
     try {
-        const response = await fetch('/api/calibrate/mag', { method: 'POST' });
-        const data = await response.json();
+        const entries = await request('/api/logs?count=50'); // Nyeste først
+        $('logs').replaceChildren(...entries.map(entry =>
+            element('div', `${duration(entry.timestamp / 60000)}: ${entry.message}`, entry.level.toLowerCase())));
+    } catch (e) {
+        // Næste hentning prøver igen
+    }
+}
 
-        if (response.ok) {
-            addLog('info', 'Magnetometer kalibrering startet - roter robotten!');
+// ============================================================================
+// OPSTART
+// ============================================================================
+
+function showView(name) {
+    currentView = name;
+    document.querySelectorAll('.view').forEach(view => view.classList.toggle('hidden', view.id !== `view-${name}`));
+    document.querySelectorAll('nav button').forEach(button => {
+        if (button.dataset.view === name) {
+            button.setAttribute('aria-current', 'page');
         } else {
-            hideCalibrationModal();
-            addLog('error', data.error || 'Fejl ved start af magnetometer kalibrering');
+            button.removeAttribute('aria-current');
         }
-    } catch(e) {
-        hideCalibrationModal();
-        addLog('error', 'Fejl ved magnetometer kalibrering: ' + e.message);
+    });
+    window.scrollTo(0, 0);
+    refreshView();
+}
+
+// Hent kun det der er fremme på skærmen, robotten har ikke meget at give af
+function refreshView() {
+    if (document.hidden) {
+        return;
+    }
+    if (currentView === 'klip' && status && isMowing()) {
+        fetchMap();
+    } else if (currentView === 'historik') {
+        fetchHistory();
+    } else if (currentView === 'opsaetning') {
+        fetchLogs();
     }
 }
 
-// Handle Cancel Calibration
-function handleCancelCalibration() {
-    hideCalibrationModal();
-    addLog('info', 'Vinduet er lukket, men robotten gør kalibreringen færdig');
+function setupButtons() {
+    const on = (id, handler) => $(id).addEventListener('click', handler);
+
+    document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+    document.querySelectorAll('.save-settings').forEach(button => button.addEventListener('click', saveSettings));
+
+    on('btnStop', stopRobot);
+    on('btnStart', () => openStartDialog(false));
+    on('btnResume', () => openStartDialog(true));
+    on('btnCancelStart', () => $('startDialog').close());
+    on('btnResetError', () => command('/api/reset-error'));
+    $('startDialog').addEventListener('change', showStartDialog);
+    $('startDialog').addEventListener('close', cancelHold);
+    $('btnHoldStart').addEventListener('pointerdown', beginHold);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(name => $('btnHoldStart').addEventListener(name, cancelHold));
+    $('btnHoldStart').addEventListener('contextmenu', event => event.preventDefault());
+    $('btnHoldStart').addEventListener('keydown', event => (event.key === 'Enter' || event.key === ' ') && beginHold(event));
+    $('btnHoldStart').addEventListener('keyup', cancelHold);
+
+    on('btnBladeLock', toggleBladeLock);
+    on('btnCuttingStart', runBlade);
+    on('btnHome', driveHome);
+    on('btnBladeReplaced', bladeReplaced);
+
+    on('btnCalibrateGyro', () => command('/api/calibrate', null, 'Måler. Lad robotten stå stille'));
+    on('btnCalibrateMag', () => command('/api/calibrate/mag', null, 'Drej robotten langsomt rundt i 30 sekunder'));
+    on('btnCalibratePerimeter', () => command('/api/perimeter/calibrate', null, 'Kalibrerer. Lad robotten stå stille'));
+    on('btnPerimeterGuard', togglePerimeterGuard);
+    on('btnSpeedStart', () => command('/api/calibrate/speed/start', null, 'Hold nu Kør frem nede'));
+    on('btnSpeedFinish', saveSpeed);
+    on('btnCheckUpdate', checkUpdate);
+    on('btnInstall', installUpdate);
 }
 
-// Show Calibration Modal with progress
-function showCalibrationModal(title, instructions, durationSec) {
-    calibrationInProgress = true;
+document.addEventListener('DOMContentLoaded', () => {
+    setupButtons();
+    setupHoldToDrive();
+    showView('klip');
+    connect();
+    refreshStatus();
+    loadSettings();
+    sendClock();
+    fetchMap();
+    fetchHistory();
 
-    document.getElementById('calModalTitle').textContent = title;
-    document.getElementById('calInstructions').textContent = instructions;
-    document.getElementById('calProgressFill').style.width = '0%';
-    document.getElementById('calProgressText').textContent = '0%';
-    document.getElementById('calStatusText').textContent = 'Kalibrering i gang...';
-    document.getElementById('calibrationModal').classList.remove('hidden');
-
-    // Start progress timer
-    let elapsed = 0;
-    const intervalMs = 100;
-    const totalMs = durationSec * 1000;
-
-    calibrationTimer = setInterval(() => {
-        elapsed += intervalMs;
-        const progress = Math.min(100, Math.round((elapsed / totalMs) * 100));
-
-        document.getElementById('calProgressFill').style.width = progress + '%';
-        document.getElementById('calProgressText').textContent = progress + '%';
-
-        // Update status text
-        const remaining = Math.ceil((totalMs - elapsed) / 1000);
-        if (remaining > 0) {
-            document.getElementById('calStatusText').textContent =
-                `Kalibrering i gang... ${remaining} sekunder tilbage`;
+    setInterval(() => {
+        showConnection();
+        if (!document.hidden && Date.now() - lastStatusTime > 2000) {
+            refreshStatus();
         }
+    }, 1000);
+    setInterval(refreshView, 3000);
 
-        if (elapsed >= totalMs) {
-            clearInterval(calibrationTimer);
-            document.getElementById('calStatusText').textContent = 'Færdig - se resultatet i loggen';
-
-            // Auto-hide after 2 seconds
-            setTimeout(() => {
-                hideCalibrationModal();
-            }, 2000);
+    // iPhone lukker forbindelsen, når skærmen låses. Hent frisk status med det samme.
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            connect();
+            refreshStatus();
+            refreshView();
         }
-    }, intervalMs);
-}
-
-// Hide Calibration Modal
-function hideCalibrationModal() {
-    calibrationInProgress = false;
-
-    if (calibrationTimer) {
-        clearInterval(calibrationTimer);
-        calibrationTimer = null;
-    }
-
-    document.getElementById('calibrationModal').classList.add('hidden');
-}
+    });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawMap);
+});

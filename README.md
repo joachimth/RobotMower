@@ -20,6 +20,9 @@ Upload den via web interface på `http://robot-mower.local/update` - ingen USB k
 
 - **Systematisk Klipning**: Parallelle rækker på faste linjer, og bagefter på tværs
 - **Kører Uden Om**: Går uden om træer og møbler og fortsætter i samme række
+- **Fortsæt Hvor Den Slap**: Klipningen er gemt og kan fortsættes efter fejl, batteriskift og genstart
+- **Historik**: Dato, areal og tid for de seneste 20 klipninger, og timer på kniven
+- **Hjælp Ved Fejl**: Siden fortæller, hvad der er galt, og hvad du skal gøre
 - **Live Kort**: Se hvad der er klippet, hvor langt den er, og hvor den mødte noget
 - **Forhindring Undgåelse**: 3x ultralyd sensorer til obstacle detection
 - **IMU Navigation**: MPU-6050/9250 til præcis retningsbestemmelse
@@ -230,9 +233,16 @@ Efter opstart er web interfacet tilgængeligt på:
 - **mDNS**: `http://robot-mower.local`
 - **IP**: Se Serial Monitor for IP adresse
 
+På iPhone: åbn siden i Safari, tryk Del og "Føj til hjemmeskærm". Så åbner den som en app.
+
 ### OTA Updates (Over-The-Air)
 
 Opdater firmware trådløst - ingen USB kabel nødvendig! 🚀
+
+**Fra telefonen (når denne version er installeret)**
+1. Åbn `http://robot-mower.local`, og gå til Opsætning, Opdatering
+2. Tryk "Søg efter ny version", og hent de to filer
+3. Vælg begge filer, skriv dit OTA password, og tryk "Installér på robotten"
 
 **Metode 1: Web Upload**
 1. Åbn `http://robot-mower.local/update`

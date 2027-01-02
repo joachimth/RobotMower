@@ -47,6 +47,16 @@ void CoverageMap::mark(float forward, float right, float radius, Cell value) {
     }
 }
 
+void CoverageMap::recount() {
+    int count = 0;
+    for (int row = 0; row < SIZE; row++) {
+        for (int col = 0; col < SIZE; col++) {
+            count += get(row, col) == CUT;
+        }
+    }
+    cutCells = count;
+}
+
 float CoverageMap::getCutArea() const {
     return cutCells * (float)cellSize * cellSize / 10000.0f;
 }

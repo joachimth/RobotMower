@@ -9,6 +9,8 @@
 #include "../hardware/WheelSensors.h"
 #include "../navigation/MowingNavigator.h"
 #include "../system/Settings.h"
+#include "../system/MowingJournal.h"
+#include <sys/time.h>
 #if ENABLE_PERIMETER
 #include "../hardware/PerimeterReceiver.h"
 #include "../system/PerimeterClient.h"
@@ -27,7 +29,15 @@ extern bool requestCuttingLock(bool locked);
 extern bool requestManualDrive(int speed);
 extern bool requestManualSpeeds(int leftSpeed, int rightSpeed);
 
+// Versionen sættes af GitHub Actions, så den svarer til filnavnet i udgivelsen
+#ifndef BUILD_VERSION
+#define BUILD_VERSION lokal
+#endif
+#define VERSION_TEXT(x) #x
+#define VERSION_STRING(x) VERSION_TEXT(x)
+
 // Klipningens status
+extern const char* requestMowingStart(const String& mode, bool blade);
 extern int getStartCountdown();
 extern const char* volatile mowingNote;
 
@@ -95,6 +105,32 @@ void WebAPI::setupRoutes() {
     // POST /api/start
     server->on("/api/start", HTTP_POST, [this](AsyncWebServerRequest *request) {
         handleStart(request);
+    });
+
+    // GET /api/history (tidligere klipninger og knivens timer)
+    server->on("/api/history", HTTP_GET, [](AsyncWebServerRequest *request) {
+        request->send(200, "application/json", journal.historyJSON());
+    });
+
+    // POST /api/blade/replaced
+    server->on("/api/blade/replaced", HTTP_POST, [](AsyncWebServerRequest *request) {
+        Logger::info("API: Blade replaced");
+        journal.bladeReplaced();
+        request->send(200, "application/json", "{\"status\":\"reset\"}");
+    });
+
+    // POST /api/time (epoch = sekunder siden 1970). Telefonen stiller uret,
+    // så historikken har datoer uden at robotten skal på internettet.
+    server->on("/api/time", HTTP_POST, [](AsyncWebServerRequest *request) {
+        long epoch = request->hasParam("epoch", true) ? request->getParam("epoch", true)->value().toInt() : 0;
+        if (epoch < 1700000000L) {
+            request->send(400, "application/json", "{\"error\":\"Invalid time\"}");
+            return;
+        }
+        timeval now = {};
+        now.tv_sec = epoch;
+        settimeofday(&now, nullptr);
+        request->send(200, "application/json", "{\"status\":\"set\"}");
     });
 
     // POST /api/stop
@@ -274,16 +310,16 @@ void WebAPI::handleGetStatus(AsyncWebServerRequest *request) {
 }
 
 void WebAPI::handleStart(AsyncWebServerRequest *request) {
-    if (stateManagerPtr != nullptr) {
-        if (!stateManagerPtr->startMowing()) {
-            sendErrorState(request);
-            return;
-        }
-        request->send(200, "application/json", "{\"status\":\"started\"}");
-        Logger::info("API: Start mowing requested");
-    } else {
-        request->send(500, "application/json", "{\"error\":\"System not ready\"}");
+    String mode = request->hasParam("mode", true) ? request->getParam("mode", true)->value() : String("");
+    bool blade = request->hasParam("blade", true) && request->getParam("blade", true)->value() == "1";
+
+    const char* error = requestMowingStart(mode, blade);
+    if (error != nullptr) {
+        request->send(409, "application/json", "{\"error\":\"" + String(error) + "\"}");
+        return;
     }
+    request->send(200, "application/json", "{\"status\":\"started\"}");
+    Logger::info("API: Start mowing requested");
 }
 
 void WebAPI::handleStop(AsyncWebServerRequest *request) {
@@ -487,6 +523,23 @@ String WebAPI::createStatusJSON() {
         mowing["areaM2"] = mapPtr->getCutArea();
         mowing["seconds"] = navigatorPtr->getTotalTime() / 1000;
         mowing["note"] = (const char*)mowingNote;
+
+        // En klipning der ikke blev færdig, og som kan fortsættes
+        if (journal.hasJob() && !stateManagerPtr->isActive()) {
+            MowingJournal::JobInfo info = journal.getJobInfo();
+            JsonObject job = mowing["job"].to<JsonObject>();
+            job["canContinueHere"] = journal.canContinueHere();
+            job["row"] = info.row;
+            job["rows"] = info.totalRows;
+            job["pass"] = info.pass;
+            job["passes"] = info.totalPasses;
+            job["percent"] = info.percent;
+            job["seconds"] = info.seconds;
+            job["reason"] = String(info.reason);
+            job["placeForward"] = lroundf(info.place.forward);
+            job["placeRight"] = lroundf(info.place.right);
+            job["placeHeading"] = lroundf(info.place.heading);
+        }
         doc["tripCm"] = odometryPtr->getTrip();
         wheels["leftPulses"] = odometryPtr->getLeftPulses();
         wheels["rightPulses"] = odometryPtr->getRightPulses();
@@ -514,6 +567,7 @@ String WebAPI::createStatusJSON() {
     #endif
 
     // System info
+    doc["version"] = VERSION_STRING(BUILD_VERSION);
     doc["uptime"] = millis();
     doc["freeHeap"] = ESP.getFreeHeap();
 

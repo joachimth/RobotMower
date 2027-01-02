@@ -47,11 +47,6 @@ void Odometry::update(Motors& motors, IMU& imu) {
     trip = trip + step;
 }
 
-void Odometry::resetPosition() {
-    x = 0;
-    y = 0;
-}
-
 void Odometry::resetTrip() {
     trip = 0;
     estimatedTrip = 0;

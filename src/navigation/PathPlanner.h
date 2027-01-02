@@ -6,6 +6,26 @@
 #include "../system/Logger.h"
 
 /**
+ * Et mønster der kan gemmes og fortsættes senere. Alt er målt fra startpunktet
+ * i startretningen (frem og højre, cm), så det også passer efter en genstart.
+ */
+struct PatternState {
+    float turned;                         // Rækkernes retning i forhold til startretningen (grader)
+    float originForward, originRight;     // Omgangens hjørne
+    float rowLength, rowWidth;
+    float minAlong, maxAlong;
+    int16_t row, totalRows;               // row er næste række der begynder ved hjørnets ende
+    int8_t sideSign;
+    uint8_t pass, totalPasses;
+};
+
+/** Hvor robotten skal stå for at fortsætte et gemt mønster */
+struct Placement {
+    float forward, right;   // cm fra startpunktet
+    float heading;          // Grader i forhold til startretningen, positiv med uret
+};
+
+/**
  * PathPlanner klasse - Planlægger rækkerne i et rektangulært felt
  *
  * Robotten sættes i feltets ene hjørne med næsen langs rækkerne. Række 0 går
@@ -32,6 +52,17 @@ public:
      * @param startHeading Retning for første række (grader)
      */
     void startNewPattern(float startHeading);
+
+    /** Mønsteret som det skal fortsættes, hvis robotten stilles på plads igen */
+    PatternState getState() const;
+    static Placement getPlacement(const PatternState& state);
+
+    /**
+     * Fortsæt et gemt mønster. Robotten står på getPlacement().
+     * @param heading Robottens retning nu (grader)
+     * @param x, y Får positionen som Odometry skal sættes til (cm)
+     */
+    void resume(const PatternState& state, float heading, float& x, float& y);
 
     /**
      * Opdatér med robottens anslåede position (cm, se Odometry).
