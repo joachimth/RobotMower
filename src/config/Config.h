@@ -254,7 +254,7 @@
 // STATE MACHINE KONSTANTER
 // ============================================================================
 
-#define STATE_TIMEOUT               300000 // Max tid i en state (5 minutter)
+#define STATE_TIMEOUT               300000 // Max tid i en state (5 minutter), undtagen på vej hjem
 #define CALIBRATION_TIMEOUT         30000  // Kalibrerings timeout (30 sekunder)
 #define MOWING_MAX_MINUTES          60     // Pause efter så lang klipning - ændres i web
 #define MOWING_START_DELAY          5000   // Hold stille så længe efter Start, så folk kan gå væk (ms)
@@ -325,6 +325,12 @@
 #define PERIMETER_RECOVERY_TIMEOUT  10000   // Stop med fejl hvis robotten ikke er inde igen (ms)
 #define PERIMETER_TURN_OUTSIDE_TIME 8000    // Så længe må spolen svinge ud over kablet i en drejning (ms)
 #define PERIMETER_SIGNAL_WAIT       10000   // Vent så længe på et mistet signal før fejl (ms)
+
+// Grænser på vej hjem langs kablet
+#define RETURN_SEARCH_TIMEOUT       300000  // Find kablet inden for så lang tid (ms)
+#define RETURN_MAX_LAPS             2       // Stop efter så mange omgange uden at være stoppet
+#define RETURN_MAX_TIME             2400000 // Stop under alle omstændigheder efter så lang tid (ms)
+#define RETURN_BLOCKED_TIMEOUT      300000  // Vent så længe på at en forhindring flyttes (ms)
 
 // ============================================================================
 // RETNING KONSTANTER

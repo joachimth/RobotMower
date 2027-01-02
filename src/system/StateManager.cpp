@@ -249,7 +249,10 @@ void StateManager::checkStateTimeout() {
         handleError("Calibration timeout");
     }
 
+    // Turen hjem kan tage længere i en stor have. Den har sine egne grænser i
+    // PerimeterFollower og handleReturningState()
     if (currentState != STATE_IDLE &&
+        currentState != STATE_RETURNING &&
         currentState != STATE_MANUAL &&
         currentState != STATE_CHARGING &&
         currentState != STATE_ERROR) {
