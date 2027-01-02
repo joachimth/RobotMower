@@ -58,6 +58,19 @@
 // Kun ADC1 (GPIO 32-39) kan bruges til analoge målinger sammen med WiFi
 #define IS_ADC1_PIN(pin)    ((pin) >= 32 && (pin) <= 39)
 
+// Sikkerhedssensorer på MCP23017 modul (I2C, samme bus som IMU'en)
+#define EXPANDER_ADDR           0x20   // A0, A1 og A2 til GND
+#define EXPANDER_STOP           0      // GPA0: målepunkt efter stopknappen
+#define EXPANDER_LIFT           1      // GPA1: målepunkt efter løftekontakten
+#define EXPANDER_BUMPER_LEFT    2      // GPA2: kofanger venstre
+#define EXPANDER_BUMPER_RIGHT   3      // GPA3: kofanger højre (brug ikke GPA7/GPB7 som input)
+
+// Hjulsensorer (Hall, open collector). Bruges kun når de er slået til i web.
+// GPIO 13 er ellers MOTOR_RIGHT_L_EN: med hjulsensorer skal L_EN på højre
+// driver forbindes til R_EN i stedet
+#define WHEEL_LEFT_PIN          19
+#define WHEEL_RIGHT_PIN         13
+
 // Display - IKKE I BRUG (ESP32-WROOM-32U har ikke indbygget display)
 // Display funktionalitet er deaktiveret i denne version
 // #define DISPLAY_SDA         21     // Ville dele I2C med IMU
@@ -241,7 +254,7 @@
 // STATE MACHINE KONSTANTER
 // ============================================================================
 
-#define STATE_TIMEOUT               300000 // Max tid i en state (5 minutter)
+#define STATE_TIMEOUT               300000 // Max tid i en state (5 minutter), undtagen på vej hjem
 #define CALIBRATION_TIMEOUT         30000  // Kalibrerings timeout (30 sekunder)
 #define MOWING_MAX_MINUTES          60     // Pause efter så lang klipning - ændres i web
 #define MOWING_START_DELAY          5000   // Hold stille så længe efter Start, så folk kan gå væk (ms)
@@ -254,6 +267,16 @@
 #define EMERGENCY_STOP_ENABLED      false  // Aktiver emergency stop
 #define TILT_ANGLE_THRESHOLD        30.0   // Kniv og motorer stopper ved større hældning (grader)
 #define OBSTACLE_STOP_DISTANCE      10     // Stop afstand ved forhindring (cm)
+
+// Stopknap, løftekontakt og kofanger. Slås til i web.
+#define SAFETY_POLL_INTERVAL        10     // Tid mellem aflæsninger (ms)
+#define BUMPER_STUCK_TIME           10000  // Fejl hvis kofangeren ikke slipper igen, mens robotten kører selv (ms)
+
+// Hjulsensorer
+#define WHEEL_MIN_PULSE_US          250    // Hurtigere pulser regnes for støj (mikrosekunder)
+#define WHEEL_MAX_CM_PER_PULSE      3.0    // Grovere sensorer giver for upræcis position (cm)
+#define WHEEL_BLOCKED_TIME          1500   // Intet svar fra et hjul så længe: bak fri (ms)
+#define WHEEL_SILENT_TIME           3000   // Intet svar fra et hjul så længe: fejl (ms)
 
 // ============================================================================
 // DEBUG KONSTANTER
@@ -302,6 +325,12 @@
 #define PERIMETER_RECOVERY_TIMEOUT  10000   // Stop med fejl hvis robotten ikke er inde igen (ms)
 #define PERIMETER_TURN_OUTSIDE_TIME 8000    // Så længe må spolen svinge ud over kablet i en drejning (ms)
 #define PERIMETER_SIGNAL_WAIT       10000   // Vent så længe på et mistet signal før fejl (ms)
+
+// Grænser på vej hjem langs kablet
+#define RETURN_SEARCH_TIMEOUT       300000  // Find kablet inden for så lang tid (ms)
+#define RETURN_MAX_LAPS             2       // Stop efter så mange omgange uden at være stoppet
+#define RETURN_MAX_TIME             2400000 // Stop under alle omstændigheder efter så lang tid (ms)
+#define RETURN_BLOCKED_TIMEOUT      300000  // Vent så længe på at en forhindring flyttes (ms)
 
 // ============================================================================
 // RETNING KONSTANTER

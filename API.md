@@ -67,11 +67,31 @@ Returnerer nuværende robot status.
     "seconds": 540,
     "note": ""
   },
+  "safety": {
+    "enabled": true,
+    "ok": true,
+    "problem": "",
+    "stop": "ok",
+    "lift": "ok",
+    "bumperLeft": "ok",
+    "bumperRight": "ok"
+  },
+  "wheels": {
+    "enabled": true,
+    "restartNeeded": false,
+    "calibrated": true,
+    "inUse": true,
+    "problem": "",
+    "leftPulses": 0,
+    "rightPulses": 0
+  },
   "tripCm": 0,
   "uptime": 3600000,
   "freeHeap": 234567
 }
 ```
+
+`safety` viser hver kontakt som `off` (ikke slået til), `ok`, `active` (udløst, eller ledningen er af) eller `unknown`. `problem` er grunden til, at robotten ikke må køre. `wheels.inUse` er `true`, når positionen bygger på hjulsensorerne.
 
 **States:**
 - `IDLE` - Venter på kommando
@@ -241,9 +261,16 @@ Henter nuværende indstillinger.
   "fieldLeft": false,
   "crossPass": true,
   "maxMinutes": 60,
-  "cruiseCmPerSec": 20
+  "cruiseCmPerSec": 20,
+  "stopButton": false,
+  "liftSensor": false,
+  "bumper": false,
+  "wheelSensors": false,
+  "cmPerPulse": 0
 }
 ```
+
+`stopButton`, `liftSensor`, `bumper` og `wheelSensors` fortæller, hvad der er monteret. `wheelSensors` virker efter genstart. `cmPerPulse` måles sammen med farten.
 
 `fieldLength` og `fieldWidth` er plænens mål i cm set fra startpunktet (30-3000). `cruiseCmPerSec` ændres kun med fartmålingen herunder.
 

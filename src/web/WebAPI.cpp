@@ -5,6 +5,8 @@
 #include "../hardware/IMU.h"
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
+#include "../hardware/SafetySensors.h"
+#include "../hardware/WheelSensors.h"
 #include "../navigation/MowingNavigator.h"
 #include "../system/Settings.h"
 #include "../system/MowingJournal.h"
@@ -239,8 +241,13 @@ void WebAPI::setupRoutes() {
     });
 
     // POST /api/cutting/unlock
-    server->on("/api/cutting/unlock", HTTP_POST, [](AsyncWebServerRequest *request) {
+    server->on("/api/cutting/unlock", HTTP_POST, [this](AsyncWebServerRequest *request) {
         if (!requestCuttingLock(false)) {
+            const char* problem = safetyPtr != nullptr ? safetyPtr->getProblem() : nullptr;
+            if (problem != nullptr) {
+                request->send(409, "application/json", "{\"error\":\"" + String(problem) + "\"}");
+                return;
+            }
             sendErrorState(request);
             return;
         }
@@ -400,6 +407,10 @@ void WebAPI::handleUpdateSettings(AsyncWebServerRequest *request) {
     next.fieldLeft = doc["fieldLeft"] | (bool)settings.fieldLeft;
     next.crossPass = doc["crossPass"] | (bool)settings.crossPass;
     next.maxMinutes = doc["maxMinutes"] | (int)settings.maxMinutes;
+    next.stopButton = doc["stopButton"] | (bool)settings.stopButton;
+    next.liftSensor = doc["liftSensor"] | (bool)settings.liftSensor;
+    next.bumper = doc["bumper"] | (bool)settings.bumper;
+    next.wheelSensors = doc["wheelSensors"] | (bool)settings.wheelSensors;
     next.save(); // Begrænser også værdierne
     settings = next;
 
@@ -476,6 +487,28 @@ String WebAPI::createStatusJSON() {
         cutting["safetyLocked"] = cuttingMechPtr->isSafetyLocked();
     }
 
+    // Stopknap, løftekontakt og kofanger
+    if (safetyPtr != nullptr) {
+        const char* problem = safetyPtr->getProblem();
+        JsonObject safety = doc["safety"].to<JsonObject>();
+        safety["enabled"] = safetyPtr->isEnabled();
+        safety["ok"] = safetyPtr->isEnabled() && problem == nullptr;
+        safety["problem"] = problem != nullptr ? problem : "";
+        safety["stop"] = SafetySensors::stateName(safetyPtr->getStop());
+        safety["lift"] = SafetySensors::stateName(safetyPtr->getLift());
+        safety["bumperLeft"] = SafetySensors::stateName(safetyPtr->getBumperLeft());
+        safety["bumperRight"] = SafetySensors::stateName(safetyPtr->getBumperRight());
+    }
+
+    // Hjulsensorer
+    const char* wheelProblem = wheelSensors.getProblem();
+    JsonObject wheels = doc["wheels"].to<JsonObject>();
+    wheels["enabled"] = (bool)settings.wheelSensors;
+    wheels["restartNeeded"] = (bool)settings.wheelSensors != wheelSensors.isActive();
+    wheels["calibrated"] = settings.cmPerPulse > 0;
+    wheels["inUse"] = wheelSensors.isInUse();
+    wheels["problem"] = wheelProblem != nullptr ? wheelProblem : "";
+
     // Klipning
     if (navigatorPtr != nullptr) {
         JsonObject mowing = doc["mowing"].to<JsonObject>();
@@ -508,6 +541,8 @@ String WebAPI::createStatusJSON() {
             job["placeHeading"] = lroundf(info.place.heading);
         }
         doc["tripCm"] = odometryPtr->getTrip();
+        wheels["leftPulses"] = odometryPtr->getLeftPulses();
+        wheels["rightPulses"] = odometryPtr->getRightPulses();
     }
 
     // Perimeter
@@ -559,6 +594,11 @@ String WebAPI::createSettingsJSON() {
     doc["crossPass"] = (bool)settings.crossPass;
     doc["maxMinutes"] = (int)settings.maxMinutes;
     doc["cruiseCmPerSec"] = (float)settings.cruiseCmPerSec;
+    doc["stopButton"] = (bool)settings.stopButton;
+    doc["liftSensor"] = (bool)settings.liftSensor;
+    doc["bumper"] = (bool)settings.bumper;
+    doc["wheelSensors"] = (bool)settings.wheelSensors;
+    doc["cmPerPulse"] = (float)settings.cmPerPulse;
 
     String output;
     serializeJson(doc, output);
@@ -576,7 +616,7 @@ void WebAPI::setMowingReferences(MowingNavigator* navigator, PathPlanner* planne
 void WebAPI::handleCalibrateSpeed(AsyncWebServerRequest *request) {
     float measured = request->hasParam("measured", true)
         ? request->getParam("measured", true)->value().toFloat() : 0;
-    float trip = fabsf(odometryPtr->getTrip());
+    float trip = fabsf(odometryPtr->getEstimatedTrip());
 
     if (motorsPtr->isMoving() || stateManagerPtr->isActive()) {
         request->send(409, "application/json", "{\"error\":\"Stop robotten først\"}");
@@ -592,7 +632,24 @@ void WebAPI::handleCalibrateSpeed(AsyncWebServerRequest *request) {
         return;
     }
 
+    // Samme tur måler hjulsensorerne op
+    float cmPerPulse = settings.cmPerPulse;
+    if (wheelSensors.isActive()) {
+        float left = abs(odometryPtr->getLeftPulses());
+        float right = abs(odometryPtr->getRightPulses());
+        if (min(left, right) < 0.7f * max(left, right) || left + right < 2) {
+            request->send(400, "application/json", "{\"error\":\"Hjulsensorerne tæller forskelligt - tjek ledninger og magneter\"}");
+            return;
+        }
+        cmPerPulse = measured * 2 / (left + right);
+        if (cmPerPulse > WHEEL_MAX_CM_PER_PULSE) {
+            request->send(400, "application/json", "{\"error\":\"For få pulser fra hjulsensorerne - sæt flere magneter på\"}");
+            return;
+        }
+    }
+
     settings.cruiseCmPerSec = speed;
+    settings.cmPerPulse = cmPerPulse;
     settings.save();
     odometryPtr->resetTrip();
     Logger::info("Speed calibrated: " + String(speed, 1) + " cm/s");

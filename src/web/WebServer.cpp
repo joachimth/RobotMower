@@ -143,6 +143,7 @@ void MowerWebServer::setupRoutes() {
         {"/style.css", "text/css"},
         {"/app.js", "application/javascript"},
         {"/help.js", "application/javascript"},
+        {"/safety.js", "application/javascript"},
         {"/icon.png", "image/png"},
     };
     for (auto& file : FILES) {

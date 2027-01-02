@@ -19,6 +19,7 @@ class MowingNavigator;
 class PathPlanner;
 class CoverageMap;
 class Odometry;
+class SafetySensors;
 #if ENABLE_PERIMETER
 class PerimeterReceiver;
 class PerimeterClient;
@@ -127,6 +128,7 @@ private:
     PathPlanner* plannerPtr = nullptr;
     CoverageMap* mapPtr = nullptr;
     Odometry* odometryPtr = nullptr;
+    SafetySensors* safetyPtr = nullptr;
     #if ENABLE_PERIMETER
     PerimeterReceiver* perimeterReceiverPtr;
     PerimeterClient* perimeterClientPtr;
@@ -141,6 +143,9 @@ public:
      */
     void setMowingReferences(MowingNavigator* navigator, PathPlanner* planner,
                              CoverageMap* map, Odometry* odometry);
+
+    /** Sætter reference til stopknap, løftekontakt og kofanger */
+    void setSafetyReference(SafetySensors* safety) { safetyPtr = safety; }
 
     #if ENABLE_PERIMETER
     /**

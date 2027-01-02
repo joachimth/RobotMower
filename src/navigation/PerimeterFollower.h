@@ -23,15 +23,28 @@ public:
     /**
      * Opdatér motorerne. Blokerer ikke.
      * @param outside Spolen er uden for kablet
-     * @return false hvis kablet ikke findes igen. Motorerne er stoppet.
+     * @param heading Robottens retning (grader, positiv med uret)
+     * @return false hvis en grænse er nået. Motorerne er stoppet, se getFailure().
      */
-    bool update(bool outside);
+    bool update(bool outside, float heading);
+
+    /** Forklaring når update() giver false */
+    const char* getFailure() const { return failure; }
 
 private:
+    bool fail(const char* reason);
+
     Motors* motorsPtr = nullptr;
     bool wireFound = false;
     bool wasOutside = false;
     unsigned long sideSince = 0;
+
+    bool started = false;
+    unsigned long startTime = 0;
+    unsigned long lastUpdate = 0;
+    float lastHeading = 0;
+    float turned = 0;               // Samlet drejning siden kablet blev fundet (grader)
+    const char* failure = "";
 };
 
 #endif // PERIMETER_FOLLOWER_H

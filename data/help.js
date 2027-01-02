@@ -39,6 +39,29 @@ const ERROR_HELP = [
     ]],
     [/spærrer vejen/i, 'Noget spærrer vejen hjem', ['Fjern det, der står ved kablet, og prøv igen.']],
     [/calibration timeout/i, 'Kalibreringen tog for lang tid', ['Prøv igen. Robotten skal stå stille på jorden.']],
+    [/stopknappen/i, 'Stopknappen er trykket ind', [
+        'Træk stopknappen ud, når det er sikkert.',
+        'Er den ikke trykket ind, så se ledningen til den efter.'
+    ]],
+    [/robotten er løftet/i, 'Robotten er løftet', [
+        LIFT,
+        'Stil den ned på plænen igen.',
+        'Står den allerede ned, så se ledningen til løftekontakten efter.'
+    ]],
+    [/kofangeren/i, 'Kofangeren er trykket ind', [
+        LIFT,
+        'Fjern det, den er kørt ind i, og se, om kofangeren kan bevæge sig frit.',
+        'Er den fri, så se ledningen til den efter.'
+    ]],
+    [/sikkerhedssensorerne/i, 'Ingen kontakt til sikkerhedssensorerne', [
+        'Sluk robotten, og se ledningerne til sensorerne efter.',
+        'Robotten kører ikke, før der er kontakt igen.'
+    ]],
+    [/hjul(ene)? drejer ikke/i, 'Et hjul drejer ikke', [
+        LIFT,
+        'Fjern græs og andet omkring hjulene.',
+        'Drejer hjulene frit, så se ledningerne til hjulsensorerne efter.'
+    ]],
     [/initialization failed/i, 'En del af elektronikken svarer ikke', [
         'Sluk robotten, og se ledningerne efter.',
         'Tænd den igen. Kommer fejlen tilbage, så se loggen under Opsætning.'

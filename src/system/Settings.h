@@ -23,6 +23,13 @@ struct Settings {
     // Målt fart ved MOTOR_CRUISE_SPEED (cm/s). Al positionsberegning bygger på den.
     volatile float cruiseCmPerSec = ESTIMATED_CRUISE_SPEED;
 
+    // Ekstra hardware. Slået fra kører robotten som uden.
+    volatile bool stopButton = false;
+    volatile bool liftSensor = false;
+    volatile bool bumper = false;
+    volatile bool wheelSensors = false;                   // Virker efter genstart
+    volatile float cmPerPulse = 0;                        // Måles i web, 0 = ikke målt
+
     /** Indlæs fra flash */
     void load();
 

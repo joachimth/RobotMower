@@ -14,6 +14,8 @@ void Settings::clamp() {
     maxMinutes = constrain((int)maxMinutes, 5, 240);
     float speed = cruiseCmPerSec;
     cruiseCmPerSec = (speed >= 5.0f && speed <= 100.0f) ? speed : ESTIMATED_CRUISE_SPEED;
+    float pulse = cmPerPulse;
+    cmPerPulse = (pulse > 0.0f && pulse <= WHEEL_MAX_CM_PER_PULSE) ? pulse : 0.0f;
 }
 
 void Settings::load() {
@@ -30,6 +32,11 @@ void Settings::load() {
     crossPass = prefs.getBool("crossPass", crossPass);
     maxMinutes = prefs.getInt("maxMin", maxMinutes);
     cruiseCmPerSec = prefs.getFloat("cmPerSec", cruiseCmPerSec);
+    stopButton = prefs.getBool("stopBtn", stopButton);
+    liftSensor = prefs.getBool("lift", liftSensor);
+    bumper = prefs.getBool("bumper", bumper);
+    wheelSensors = prefs.getBool("wheels", wheelSensors);
+    cmPerPulse = prefs.getFloat("cmPerPulse", cmPerPulse);
     prefs.end();
     clamp();
 }
@@ -48,6 +55,11 @@ void Settings::save() {
         prefs.putBool("crossPass", crossPass);
         prefs.putInt("maxMin", maxMinutes);
         prefs.putFloat("cmPerSec", cruiseCmPerSec);
+        prefs.putBool("stopBtn", stopButton);
+        prefs.putBool("lift", liftSensor);
+        prefs.putBool("bumper", bumper);
+        prefs.putBool("wheels", wheelSensors);
+        prefs.putFloat("cmPerPulse", cmPerPulse);
         prefs.end();
     }
 }

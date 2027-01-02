@@ -10,6 +10,7 @@
 #include "../../src/navigation/PerimeterFollower.h"
 #include "../../src/navigation/PerimeterGuard.h"
 #include "../../src/system/Settings.h"
+#include "../../src/system/StateManager.h"
 #include "../../src/utils/Math.h"
 #include <memory>
 #include <random>
@@ -17,6 +18,7 @@
 
 unsigned long simMicros = 0;
 int simPwm[40] = {};
+void (*simInterrupt[40])() = {};
 bool simMagCalibrated = false;
 SerialStub Serial;
 WireStub Wire;
@@ -137,6 +139,7 @@ void simAdvance(unsigned long us) {
     }
 }
 
+void WireStub::write(uint8_t v) { if (written++ == 0) reg = v; }
 uint8_t WireStub::endTransmission(bool) { return addr == 0x68 ? 0 : 2; }
 void WireStub::requestFrom(uint8_t a, uint8_t n) {
     memset(buf, 0, sizeof(buf));
@@ -395,12 +398,13 @@ static void testFollower() {
     r.calibrate();
     PerimeterFollower follower;
     follower.begin(&r.motors);
-    bool ok = true, arrived = false;
+    bool ok = true, arrived = false, paused = false;
     double farthest = 0, along = 0;
     int lost = 0;
     Point last = robot;
-    for (unsigned long end = millis() + 420000; millis() < end && ok; r.tick()) {
-        ok = follower.update(r.perimeter.isOutside());
+    unsigned long begin = millis();
+    for (; millis() - begin < 1500000 && ok; r.tick()) {
+        ok = follower.update(r.perimeter.isOutside(), r.imu.getHeading());
         double distance = distanceToWire(coil());
         if (!insideGarden(coil())) arrived = true;
         if (!r.perimeter.hasSignal()) lost++;
@@ -409,11 +413,51 @@ static void testFollower() {
             along += hypot(robot.x - last.x, robot.y - last.y);
         }
         last = robot;
+        if (!paused && along > 2000) { // En forhindring holder robotten stille i et minut
+            paused = true;
+            r.motors.stop();
+            r.wait(60);
+        }
     }
-    check(ok && along > 4000, "Foelger kablet, en omgang er 44 m (cm)", along);
+    double minutes = (millis() - begin) / 60000.0;
+    check(along > 4400 && minutes > 5, "Foelger kablet, en omgang er 44 m (cm)", along);
+    check(!ok && along < 2.6 * 4400, "  Stopper efter hoejst 2,5 omgang (min)", minutes);
+    check(strstr(follower.getFailure(), "rundt") != nullptr, "  Aarsagen er antal omgange", 0);
     check(lost == 0, "  Gange signalet blev mistet over kablet", lost);
     check(farthest < 90, "  Fronten laengst fra kablet, ogsaa i hjoerner (cm)", farthest);
     check(r.worstWheels < 15, "  Hjulene laengst uden for kablet (cm)", r.worstWheels);
+
+    // Uden kabelkryds: robotten sidder fast, eller kredser uden at finde kablet
+    auto secondsToFail = [&](bool firstOutside, bool thenOutside) {
+        follower.reset();
+        follower.update(firstOutside, 0);
+        unsigned long start = millis();
+        while (follower.update(thenOutside, 0) && millis() - start < 3600000) simMicros += 50000;
+        return (millis() - start) / 1000.0;
+    };
+    double inside = secondsToFail(true, false), outside = secondsToFail(true, true), search = secondsToFail(false, false);
+    check(inside < 31, "Sidder fast inden for kablet: fejl efter (s)", inside);
+    check(outside < 11, "Sidder fast uden for kablet: fejl efter (s)", outside);
+    check(search < 301, "Finder aldrig kablet: fejl efter (s)", search);
+
+    // Hjulene spinder lige over kablet, saa siden skifter hele tiden uden fremdrift
+    follower.reset();
+    unsigned long start = millis();
+    for (int i = 0; follower.update(i / 10 % 2 == 0, 0) && millis() - start < 7200000; i++) simMicros += 50000;
+    check(millis() - start < 2401000, "Spinder over kablet: fejl efter (min)", (millis() - start) / 60000.0);
+}
+
+static void testStateTimeout() {
+    printf("--- Tidsgraenser ---\n");
+    for (RobotState state : {STATE_RETURNING, STATE_MOWING}) {
+        StateManager manager;
+        manager.begin();
+        manager.setState(state);
+        simMicros += 600000000UL;
+        manager.update();
+        bool home = state == STATE_RETURNING;
+        check(manager.hasError() != home, home ? "10 minutter paa vej hjem er tilladt" : "10 minutter i en raekke giver fejl", 0);
+    }
 }
 
 int main() {
@@ -421,6 +465,7 @@ int main() {
     testGuard();
     testMowing();
     testFollower();
+    testStateTimeout();
     printf(failures ? "\n%d FEJLEDE\n" : "\nAlle bestod\n", failures);
     return failures != 0;
 }

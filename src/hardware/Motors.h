@@ -145,6 +145,9 @@ private:
      */
     float readCurrent(int pin);
 
+    /** Slå driverne til eller fra */
+    void enableDrivers(bool enabled);
+
     // Nuværende motor hastigheder
     int currentLeftSpeed;
     int currentRightSpeed;
@@ -156,6 +159,9 @@ private:
 
     // Emergency stop flag
     bool emergencyStopped;
+
+    // L_EN på højre driver er forbundet til R_EN
+    bool rightEnableShared;
 
     // Note: PWM kanaler tildeles automatisk af ledcAttach() i ESP32 Arduino Core 3.x
 };
