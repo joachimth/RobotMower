@@ -73,6 +73,7 @@
 #include "web/WebServer.h"
 #include "web/WebAPI.h"
 #include "web/WebSocket.h"
+#include "web/AccessCode.h"
 
 // Utils
 #include "utils/Timer.h"
@@ -201,6 +202,7 @@ void updateMotorCurrent();
 void checkMowingTime();
 void updateSafety();
 void updateJournal();
+void checkSerialCommands();
 void checkSafetyConditions();
 bool requestManualDrive(int speed);
 #if ENABLE_PERIMETER
@@ -348,6 +350,7 @@ void loop() {
     runStateMachine();
 
     updateJournal();
+    checkSerialCommands();
 
     // Update web server
     webServer.update();
@@ -1020,6 +1023,29 @@ void checkMowingTime() {
         Logger::warning("Maximum mowing time reached - pausing");
         mowingNote = "Maks klippetid nået. Skift eller oplad batteriet, og tryk Start for at fortsætte";
         stateManager.pauseMowing();
+    }
+}
+
+// Er koden til web interfacet glemt, fjernes den ved at skrive "slet kode" i
+// Serial Monitor. Det kræver et USB kabel i robotten.
+void checkSerialCommands() {
+    static char line[16];
+    static size_t length = 0;
+
+    while (Serial.available() > 0) {
+        char c = Serial.read();
+        if (c != '\n' && c != '\r') {
+            if (length < sizeof(line) - 1) {
+                line[length++] = c;
+            }
+            continue;
+        }
+        line[length] = 0;
+        length = 0;
+        if (strcmp(line, "slet kode") == 0) {
+            accessCode.clear();
+            Logger::warning("Access code removed over USB");
+        }
     }
 }
 

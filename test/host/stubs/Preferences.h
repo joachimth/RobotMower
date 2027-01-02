@@ -2,6 +2,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include "Arduino.h"
 extern bool simMagCalibrated;
 inline std::map<std::string, std::string> simFlash; // Overlever en simuleret genstart
 struct Preferences {
@@ -19,4 +20,7 @@ struct Preferences {
     void putUInt(const char* key, uint32_t value) { putBytes(key, &value, sizeof(value)); }
     uint32_t getUInt(const char* key, uint32_t value) { if (getBytesLength(key)) getBytes(key, &value, sizeof(value)); return value; }
     void remove(const char* key) { simFlash.erase(key); }
+    size_t putString(const char* key, const String& value) { return putBytes(key, value.data(), value.size()); }
+    String getString(const char* key, const char* value) { return simFlash.count(key) ? String(simFlash[key]) : String(value); }
+    void clear() { simFlash.clear(); }
 };

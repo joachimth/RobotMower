@@ -19,6 +19,13 @@
     </header>
 
     <main>
+        <form id="loginCard" class="panel hidden">
+            <h2>Skriv koden</h2>
+            <p class="hint">Den skal bruges én gang på hver telefon. Du kan altid stoppe robotten uden.</p>
+            <label class="field">Kode <input type="password" id="loginCode" autocomplete="current-password"></label>
+            <button class="btn btn-primary">Fortsæt</button>
+        </form>
+
         <!-- Klip -->
         <div class="view" id="view-klip">
             <section id="errorCard" class="panel error-card hidden" role="alert">
@@ -178,6 +185,14 @@
                 <label class="field">Motorkraft <input type="range" id="motorSpeed" min="100" max="170"></label>
                 <button class="btn btn-primary save-settings">Gem indstillinger</button>
             </section>
+
+            <form id="codePanel" class="panel">
+                <h2>Kode</h2>
+                <p id="codeStatus"></p>
+                <label class="field">Ny kode, mindst 6 tegn <input type="password" id="newCode" minlength="6" maxlength="32" required autocomplete="new-password"></label>
+                <button class="btn btn-primary">Gem koden</button>
+                <p class="hint">Koden skal til for at starte, køre, låse kniven op og ændre indstillinger. Stop virker altid uden. Glemmer du den, kan den slettes med et USB kabel, se SETUP.md.</p>
+            </form>
 
             <div id="extraPanels"></div>
 
