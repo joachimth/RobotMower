@@ -145,6 +145,14 @@ void MowerWebServer::setupRoutes() {
         }
     });
 
+    server->on("/safety.js", HTTP_GET, [](AsyncWebServerRequest *request) {
+        if (LittleFS.exists("/safety.js")) {
+            request->send(LittleFS, "/safety.js", "application/javascript");
+        } else {
+            request->send(404, "text/plain", "File not found");
+        }
+    });
+
     // OTA update endpoint (Web Upload)
     #if ENABLE_OTA
     server->on("/update", HTTP_GET, [](AsyncWebServerRequest *request) {

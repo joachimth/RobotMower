@@ -3,6 +3,7 @@
 #include "../../src/hardware/AnalogSampler.h"
 #include "../../src/hardware/IMU.h"
 #include "../../src/hardware/Motors.h"
+#include "../../src/hardware/WheelSensors.h"
 #include "../../src/navigation/Movement.h"
 #include "../../src/navigation/MowingNavigator.h"
 #include "../../src/navigation/PathPlanner.h"
@@ -11,6 +12,7 @@
 
 unsigned long simMicros = 0;
 int simPwm[40] = {};
+void (*simInterrupt[40])() = {};
 SerialStub Serial;
 WireStub Wire;
 AnalogSampler analogSampler;
@@ -28,6 +30,9 @@ static bool magPresent, imuAlive;
 bool simMagCalibrated = false; // gemt kalibrering i NVS
 static double speedFactor = 1, biasDriftPerHour = 0; // Virkelig fart ift. indstillet, gyroens drift
 static bool wheelsSlip = false; // Hjulene spinner: motorerne koerer, robotten staar stille
+static double pulseCm = 0;                       // cm pr. puls fra hjulsensorerne, 0 = ikke monteret
+static bool leftWireOff = false;                 // Ledningen til venstre hjulsensor er af
+static double wheelTravel[2];
 static const double WHEEL_BASE = 30.0, CM_PER_S_PER_PWM = 20.0 / 133.0;
 
 void simAdvance(unsigned long us) {
@@ -38,6 +43,12 @@ void simAdvance(unsigned long us) {
         double right = (simPwm[MOTOR_RIGHT_RPWM] - simPwm[MOTOR_RIGHT_LPWM]) * CM_PER_S_PER_PWM * rightMotorGain;
         left *= speedFactor; right *= speedFactor;
         if (wheelsSlip) left = right = 0;
+        for (int i = 0; i < 2 && pulseCm > 0; i++) {
+            double before = wheelTravel[i];
+            wheelTravel[i] += (i ? right : left) * dt;
+            bool pulse = floor(before / pulseCm) != floor(wheelTravel[i] / pulseCm);
+            if (pulse && !(i == 0 && leftWireOff)) simInterrupt[i ? WHEEL_RIGHT_PIN : WHEEL_LEFT_PIN]();
+        }
         gyroBiasDps += biasDriftPerHour * dt / 3600;
         yawRate = (left - right) / WHEEL_BASE * 180.0 / M_PI; // venstre hurtigst = drej til højre
         trueHeading += yawRate * dt;
@@ -52,6 +63,7 @@ void simAdvance(unsigned long us) {
 // ---- Omgivelser: cirkler (traeer) og linjestykker (vaegge), set af ultralyd ----
 struct Circle { double x, y, r; };
 struct Wall { double x1, y1, x2, y2; };
+static std::vector<Circle> lowThings; // Ses ikke af ultralyd, kun af kofangeren
 static std::vector<Circle> trees;
 static std::vector<Wall> walls;
 static double minClearance; // Mindste afstand fra robottens midte til noget
@@ -79,6 +91,16 @@ unsigned long pulseIn(int pin, int, unsigned long timeout) {
     return us >= timeout ? 0 : us;
 }
 
+// Kofangeren sidder 20 cm foran midten og er 30 cm bred
+static bool bumperHit(int side) {
+    double h = trueHeading * M_PI / 180;
+    for (double across = 0; across <= 15; across += 3) {
+        double x = posX + 20 * sin(h) + side * across * cos(h), y = posY + 20 * cos(h) - side * across * sin(h);
+        for (auto& t : lowThings) if (hypot(x - t.x, y - t.y) < t.r) return true;
+    }
+    return false;
+}
+
 static double clearance() {
     double best = 1e9;
     for (auto& t : trees) best = std::min(best, hypot(posX - t.x, posY - t.y) - t.r);
@@ -90,6 +112,7 @@ static double clearance() {
     return best;
 }
 
+void WireStub::write(uint8_t v) { if (written++ == 0) reg = v; }
 uint8_t WireStub::endTransmission(bool) {
     if (addr == 0x68) return imuAlive ? 0 : 2;
     return (addr == 0x0C && magPresent) ? 0 : 2;
@@ -178,7 +201,9 @@ struct Lawn : Rig {
         sensors.begin(); obstacles.begin(); planner.begin();
         nav.begin(&motors, &imu, &movement, &sensors, &obstacles, &odometry, &planner, &map);
     }
+    bool bumper = false; // Monteret
     void step(bool mowing) {
+        if (bumper) obstacles.setBumper(bumperHit(-1), bumperHit(1));
         if (millis() - lastSensor >= SENSOR_UPDATE_INTERVAL / 3) { lastSensor = millis(); sensors.update(); }
         if (millis() - lastImu >= IMU_UPDATE_INTERVAL) {
             imu.update(); lastImu = millis();
@@ -241,6 +266,51 @@ struct Lawn : Rig {
     }
 };
 
+// Som ved opstart og "Maal farten" med sensorerne slaaet til
+static void mountWheels(double cm) {
+    settings.wheelSensors = true; settings.cmPerPulse = cm; pulseCm = cm; leftWireOff = false;
+    if (!wheelSensors.isActive()) wheelSensors.begin();
+    wheelSensors.clearProblem();
+}
+
+static void sensorTests(bool draw) {
+    printf("--- Kofanger ---\n");
+    trees.clear(); walls.clear();
+    lowThings = {{150, 300, 15}};
+    { Lawn l(600, 400, false, 0.95); l.bumper = true; double deepest = 1e9;
+      l.run(60); for (auto& p : l.path) deepest = std::min(deepest, hypot(p.first - 150, p.second - 300) - 15);
+      if (draw) l.svg("/tmp/kofanger.svg");
+      check(l.state == Lawn::DONE, "Lav ting ultralyden ikke ser: faerdig (min)", l.minutes);
+      check(deepest > 10, "  Robottens midte kom hoejst saa taet paa (cm)", deepest);
+      trees = lowThings; double c = l.coverage(); trees.clear();
+      check(c > 88, "  Klippet udenom (%)", c); }
+    { Lawn l(600, 400, false, 1.0); l.bumper = true; l.nav.start(); // Ledningen er af: altid trykket
+      lowThings = {{0, 0, 1000}}; l.run(5);
+      check(l.state == Lawn::STUCK, "Kofanger der haenger: giver op efter (min)", l.minutes);
+      double far = 0; for (auto& p : l.path) far = std::max(far, hypot(p.first, p.second));
+      check(far < 200, "  Hoejst kommet saa langt foer fejl (cm)", far); }
+    lowThings.clear();
+
+    printf("--- Hjulsensorer ---\n");
+    for (int wheels = 0; wheels <= 1; wheels++) {
+        Lawn l(600, 400, false, 1.0); if (wheels) mountWheels(1.5);
+        l.nav.start(); speedFactor = 0.7; // Hoejt graes: langsommere end da farten blev maalt
+        for (unsigned long end = millis() + 30000; millis() < end; l.step(false)) { l.movement.steerToHeading(0); l.movement.driveStraight(133); }
+        l.movement.stop();
+        double error = fabs(l.odometry.getY() - posY) / posY * 100;
+        check(wheels ? error < 3 : error > 20, wheels ? "Positionsfejl i hoejt graes, hjulsensorer (%)" : "Positionsfejl i hoejt graes, anslaaet (%)", error);
+    }
+    { Lawn l(600, 400, false, 0.9); mountWheels(1.5); speedFactor = 0.7; l.run(60); if (draw) l.svg("/tmp/hjul.svg");
+      check(l.state == Lawn::DONE && l.coverage() > 95, "Hel klipning i hoejt graes (%)", l.coverage());
+      check(!wheelSensors.getProblem(), "  Ingen falsk fejl fra hjulene", 0); }
+    { Lawn l(600, 400, false, 1.0); mountWheels(1.5); leftWireOff = true; l.nav.start(); double t0 = millis();
+      while (!wheelSensors.getProblem() && millis() - t0 < 20000) { l.movement.driveStraight(133); l.step(true); }
+      check(wheelSensors.getProblem() && strstr(wheelSensors.getProblem(), "Venstre"), "Afbrudt sensor paa venstre hjul opdages (sek)", (millis() - t0) / 1000); }
+    { Lawn l(600, 400, false, 1.0); mountWheels(1.5); wheelsSlip = true; l.nav.start(); double t0 = millis();
+      while (l.nav.driveRow(false) == NAV_RUNNING && millis() - t0 < 20000) l.step(true);
+      check(millis() - t0 < 2500, "Begge hjul blokeret: bakker fri efter (sek)", (millis() - t0) / 1000); }
+}
+
 static void lawnTests(bool draw) {
     printf("--- Hele klipninger ---\n");
     trees.clear(); walls.clear();
@@ -300,6 +370,7 @@ int main(int argc, char**) {
     { Rig r(0, false, 1.0); imuAlive = false; for (int i = 0; i < 700; i++) r.tick();
       check(!r.imu.isHealthy(), "Mistet IMU opdages", 0); }
     lawnTests(argc > 1);
+    sensorTests(argc > 1);
     printf(failures ? "\n%d FEJLEDE\n" : "\nAlle bestod\n", failures);
     return failures != 0;
 }

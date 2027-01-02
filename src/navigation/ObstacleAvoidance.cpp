@@ -48,6 +48,11 @@ void ObstacleAvoidance::update(Sensors* sensors) {
     }
 }
 
+void ObstacleAvoidance::setBumper(bool left, bool right) {
+    bumperLeft = left;
+    bumperRight = right;
+}
+
 bool ObstacleAvoidance::hasObstacle() {
     return obstacleDetected;
 }
@@ -101,6 +106,16 @@ void ObstacleAvoidance::analyzeObstacle(float left, float middle, float right) {
     // Ser alle tre sensorer noget, er det en væg, hæk eller et hegn
     float wideLimit = settings.obstacleThreshold * 1.7f;
     wideObstacle = obstacleDetected && left < wideLimit && middle < wideLimit && right < wideLimit;
+
+    // Kofangeren rammer det, som ultralyden ikke så: lave og bløde ting
+    if (isBumperPressed()) {
+        closestObstacleDistance = 0;
+        obstacleDetected = true;
+        criticalObstacle = true;
+        if (bumperLeft) left = 1;
+        if (bumperRight) right = 1;
+        middle = 1;
+    }
 
     if (!obstacleDetected) {
         return;

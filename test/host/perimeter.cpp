@@ -18,6 +18,7 @@
 
 unsigned long simMicros = 0;
 int simPwm[40] = {};
+void (*simInterrupt[40])() = {};
 bool simMagCalibrated = false;
 SerialStub Serial;
 WireStub Wire;
@@ -138,6 +139,7 @@ void simAdvance(unsigned long us) {
     }
 }
 
+void WireStub::write(uint8_t v) { if (written++ == 0) reg = v; }
 uint8_t WireStub::endTransmission(bool) { return addr == 0x68 ? 0 : 2; }
 void WireStub::requestFrom(uint8_t a, uint8_t n) {
     memset(buf, 0, sizeof(buf));

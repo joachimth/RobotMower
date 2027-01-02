@@ -166,6 +166,7 @@ Check at du har alle komponenter fra [HARDWARE.md](HARDWARE.md):
 | M+ / M- | Venstre motor | Højre motor |
 
 ⚠️ **VIGTIGT**:
+- Med hjulsensorer flyttes L_EN på højre driver til R_EN. Se "Hjulsensorer" i [PINOUT.md](PINOUT.md)
 - Husk fælles GND mellem ESP32, begge BTS7960 drivers og batteri!
 - Brug ALDRIG GPIO 6-11. De er forbundet til flash hukommelsen.
 - Strømmålingens skala (10 mV/A) er ikke målt efter på robotten. Koden advarer kun om høj strøm, den stopper ikke motorerne. Brug en sikring.

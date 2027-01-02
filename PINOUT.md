@@ -56,6 +56,14 @@ Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin
 | Voltage Sense | ADC | GPIO 39 (VN) | ADC1_CH3 | Analog In | Spændingsdeler 10k/2,2k |
 | **Perimeter Modtager** |
 | LM386 OUT | ADC | GPIO 35 | ADC1_CH7 | Analog In | Spændingsdeler 1k/2k |
+| **Sikkerhedssensorer (valgfri)** |
+| MCP23017 modul | SDA/SCL | GPIO 21/22 | - | I2C | Adresse 0x20, deler bus med IMU |
+| Stopknap | målepunkt | GPA0 på modulet | - | Digital In | I serie med relæets 5V |
+| Løftekontakt | målepunkt | GPA1 på modulet | - | Digital In | I serie med relæets 5V |
+| Kofanger | venstre/højre | GPA2/GPA3 på modulet | - | Digital In | NC kontakt til GND |
+| **Hjulsensorer (valgfri)** |
+| Venstre hjul | Hall | GPIO 19 | - | Digital In | Open collector, intern pull-up |
+| Højre hjul | Hall | GPIO 13 | - | Digital In | L_EN på højre driver skal flyttes, se nedenfor |
 | **Status LED (optional)** |
 | LED Output | LED | - | - | - | GPIO 18 bruges til motor enable |
 
@@ -76,14 +84,14 @@ Pin 4  - GPIO36 (VP) ─────► R_IS    Pin 4  - GPIO22 ────► 
 Pin 5  - GPIO39 (VN) ─────► Batteri   Pin 5  - GPIO1 (TX)
 Pin 6  - GPIO34 ───────────► R_IS   Pin 6  - GPIO3 (RX)
 Pin 7  - GPIO35 ───────────► Kabel  Pin 7  - GPIO21 ────► SDA (IMU)
-Pin 8  - GPIO32 ───────────► RPWM   Pin 8  - GPIO19 (ledig)
+Pin 8  - GPIO32 ───────────► RPWM   Pin 8  - GPIO19 ───► Hall venstre*
 Pin 9  - GPIO33 ───────────► LPWM   Pin 9  - GPIO18 ────► R_EN (Højre motor)
 Pin 10 - GPIO25 ───────────► R_EN   Pin 10 - GPIO5 ─────► Echo Højre
 Pin 11 - GPIO26 ───────────► L_EN   Pin 11 - GPIO17 ────► Trig Højre
 Pin 12 - GPIO27 ───────────► RPWM   Pin 12 - GPIO16 ────► Echo Midter
 Pin 13 - GPIO14 ───────────► LPWM   Pin 13 - GPIO4 ─────► Trig Midter
 Pin 14 - GPIO12 (ikke brugt) ──────  Pin 14 - GPIO0 (Boot)
-Pin 15 - GPIO13 ───────────► L_EN   Pin 15 - GPIO2 ─────► Echo Venstre
+Pin 15 - GPIO13 ───────────► L_EN*  Pin 15 - GPIO2 ─────► Echo Venstre
 Pin 16 - GPIO15 ───────────► TRIG   Pin 16 - (Flash)
 Pin 17 - GPIO10 (Flash)              Pin 17 - (Flash)
 Pin 18 - GPIO9 (Flash)               Pin 18 - (Flash)
@@ -91,6 +99,8 @@ Pin 19 - GPIO8 (Flash)               Pin 19 - (Flash)
 
          ├─────── USB Port ──────┤
 ```
+
+\* Kun med hjulsensorer: GPIO 19 er ellers ledig, og GPIO 13 går da til højre Hall-sensor i stedet for L_EN.
 
 **⚠️ VIGTIGT**:
 - GPIO 6-11: Reserved til SPI Flash - UNDGÅ disse!
@@ -294,6 +304,76 @@ kortsluttet, så udgangen hviler på ca. 2,5V (1,7V på GPIO 35).
 
 ---
 
+### Stopknap, løftekontakt og kofanger (valgfri)
+
+Robotten kører som før uden. Hver del slås til i web interfacet under "Sikkerhed og hjul", når den er monteret.
+
+**Kæden til kniven.** Relæmodulets 5V går gennem stopknappen og løftekontakterne, så kniven stopper, selv om ESP32'en hænger:
+
+```
+5V ──[Stopknap NC]──┬──[Løft 1]──[Løft 2]──┬──► VCC på relæmodulet
+                    │                      │
+                  [10kΩ]                 [10kΩ]
+                    │                      │
+                    ├──► GPA0              ├──► GPA1
+                  [15kΩ]                 [15kΩ]
+                    │                      │
+                   GND                    GND
+```
+
+- Løftekontakterne skal være **sluttet**, når robotten står på jorden, og bryde, når den løftes.
+- 15 kΩ modstandene sættes helt henne ved modulet. Knækker ledningen, trækker de signalet lavt, og robotten stopper.
+- Mangler stopknappen, sættes en ledning i dens sted. Det samme gælder løftekontakterne. Slå kun det til, der er monteret.
+- Sæt ikke kondensatorer på GPA0 og GPA1. Firmwaren aflader benene før hver måling for at opdage løse ledninger.
+
+**Kofanger.** Én mikroswitch i hver side: COM til GND, NC til GPA2 (venstre) og GPA3 (højre). Den interne pull-up bruges.
+
+**MCP23017 modulet:**
+
+| MCP23017 | Til |
+|---|---|
+| VDD og RESET | 3.3V (**ikke** 5V) |
+| VSS, A0, A1, A2 | GND |
+| SDA / SCL | GPIO 21 / GPIO 22 |
+| GPA4-GPA7, GPB0-GPB7 | Ikke tilsluttet |
+
+| Det sker | Robotten gør |
+|---|---|
+| Stopknap eller løft | Relæet slipper. Motorer og kniv slukkes, og fejlen skal nulstilles i web |
+| Kofanger | Kniven stopper, og robotten bakker og kører udenom |
+| Ledning af, eller modulet svarer ikke | Som udløst. Robotten kører ikke |
+
+**Prøv det, før kniven sidder på:** Lås kniven op og start relæet, tryk på stopknappen, og løft derefter robotten lige op. Relæet skal slippe hver gang, og web interfacet skal vise "Udløst". En kortslutning til 5V kan firmwaren ikke se, så gentag prøven jævnligt.
+
+---
+
+### Hjulsensorer (valgfri)
+
+```
+Hall-sensor (open collector, f.eks. A3144):
+────────────────────────────────────────────
+VCC              →    5V
+GND              →    GND
+OUT venstre      →    [1kΩ] → GPIO 19
+OUT højre        →    [1kΩ] → GPIO 13
+```
+
+1. Sæt hak ved "Hjulsensorer" i web interfacet, og **sluk robotten**.
+2. Flyt ledningen L_EN på **højre** motordriver fra GPIO 13 til R_EN på samme driver (GPIO 18).
+3. Batteriledningen skal være flyttet væk fra GPIO 19 (se øverst).
+4. Tilslut sensorerne, tænd, og følg "Mål farten". Samme tur måler sensorerne op.
+
+- Der skal mindst være én puls pr. 3 cm, helst pr. 1-2 cm, og højst ca. 2000 pulser i sekundet.
+- Udgangen må ikke selv sende 5V ud. Push-pull sensorer på 5V kræver spændingsdeler.
+- Modstanden på 1 kΩ beskytter benene, hvis indstilling og ledninger ikke passer sammen.
+- Drejer et hjul ikke, bakker robotten fri. Kommer der stadig ingen pulser efter 3 sekunder, stopper den med en fejl.
+
+### Ledige ben til senere
+
+Til en GPS (UART) kan GPIO 26 frigøres ved at forbinde L_EN til R_EN på **venstre** driver (kræver en ændring i firmwaren). GPIO 0 kan bruges til at sende, når perimeterledningen er flyttet, fordi en UART hviler højt. GPIO 12 må ikke være høj ved opstart og bør stå tom. Flere kontakter kan sættes på MCP23017 modulet.
+
+---
+
 ### Status LED (Optional)
 
 ```
@@ -456,7 +536,7 @@ For at ændre pins, rediger `src/config/Config.h`:
 
 // Relay og Batteri
 #define CUTTING_RELAY       23
-#define BATTERY_PIN         19
+#define BATTERY_PIN         39
 ```
 
 Efter ændring, opdater dine fysiske forbindelser tilsvarende!

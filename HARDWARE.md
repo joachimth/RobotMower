@@ -233,10 +233,14 @@ Da ESP32-WROOM-32U ikke har indbygget display, kan du tilføje et eksternt displ
 - Kræver IR beacon eller lignende
 - DIY projekt
 
-### Bumper Switches
-- Mekanisk backup til sensorer
-- Microswitch x 3-4
-- Pris: ~$5
+### Stopknap, løftekontakt, kofanger og hjulsensorer
+Firmwaren understøtter dem. Forbindelser og afprøvning står i [PINOUT.md](PINOUT.md).
+- 1x MCP23017 I2C modul (3.3V, adresse 0x20)
+- 1x låsende stopknap med NC kontakt (IP65)
+- 2x tætnet mikroswitch til løft, der kan tåle relæets strøm
+- 2x tætnet mikroswitch med NC kontakt til kofangeren
+- 2x Hall-sensor med open collector og magneter, eller Hall-encoder på motorerne
+- Modstande: 2x 10kΩ, 2x 15kΩ, 2x 1kΩ
 
 ## ⚡ Power Budget
 

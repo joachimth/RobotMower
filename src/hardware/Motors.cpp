@@ -1,5 +1,6 @@
 #include "Motors.h"
 #include "AnalogSampler.h"
+#include "../system/Settings.h"
 
 Motors::Motors() {
     currentLeftSpeed = 0;
@@ -8,6 +9,7 @@ Motors::Motors() {
     rightMotorCurrent = 0.0;
     lastCurrentUpdate = 0;
     emergencyStopped = false;
+    rightEnableShared = false;
 }
 
 bool Motors::begin() {
@@ -22,14 +24,16 @@ bool Motors::begin() {
     pinMode(MOTOR_RIGHT_RPWM, OUTPUT);
     pinMode(MOTOR_RIGHT_LPWM, OUTPUT);
     pinMode(MOTOR_RIGHT_R_EN, OUTPUT);
-    pinMode(MOTOR_RIGHT_L_EN, OUTPUT);
+
+    // Med hjulsensorer bruges benet til højre hjul, og L_EN er forbundet til R_EN
+    rightEnableShared = settings.wheelSensors;
+    if (!rightEnableShared) {
+        pinMode(MOTOR_RIGHT_L_EN, OUTPUT);
+    }
     pinMode(MOTOR_RIGHT_IS, INPUT);
 
     // Enable begge sider af BTS7960 drivere
-    digitalWrite(MOTOR_LEFT_R_EN, HIGH);
-    digitalWrite(MOTOR_LEFT_L_EN, HIGH);
-    digitalWrite(MOTOR_RIGHT_R_EN, HIGH);
-    digitalWrite(MOTOR_RIGHT_L_EN, HIGH);
+    enableDrivers(true);
 
     // Konfigurer PWM kanaler (ESP32 Arduino Core 3.x API)
     // BTS7960 bruger separate PWM kanaler for fremad/baglæns
@@ -127,10 +131,7 @@ void Motors::emergencyStop() {
     ledcWrite(MOTOR_RIGHT_LPWM, 0);
 
     // Disable drivers (optional - for ekstra sikkerhed)
-    digitalWrite(MOTOR_LEFT_R_EN, LOW);
-    digitalWrite(MOTOR_LEFT_L_EN, LOW);
-    digitalWrite(MOTOR_RIGHT_R_EN, LOW);
-    digitalWrite(MOTOR_RIGHT_L_EN, LOW);
+    enableDrivers(false);
 
     currentLeftSpeed = 0;
     currentRightSpeed = 0;
@@ -147,10 +148,17 @@ void Motors::clearEmergencyStop() {
     emergencyStopped = false;
     stop();
 
-    digitalWrite(MOTOR_LEFT_R_EN, HIGH);
-    digitalWrite(MOTOR_LEFT_L_EN, HIGH);
-    digitalWrite(MOTOR_RIGHT_R_EN, HIGH);
-    digitalWrite(MOTOR_RIGHT_L_EN, HIGH);
+    enableDrivers(true);
+}
+
+void Motors::enableDrivers(bool enabled) {
+    int level = enabled ? HIGH : LOW;
+    digitalWrite(MOTOR_LEFT_R_EN, level);
+    digitalWrite(MOTOR_LEFT_L_EN, level);
+    digitalWrite(MOTOR_RIGHT_R_EN, level);
+    if (!rightEnableShared) {
+        digitalWrite(MOTOR_RIGHT_L_EN, level);
+    }
 }
 
 bool Motors::isMoving() {

@@ -352,7 +352,7 @@ RobotMower/
 1. **Power ON**: Tænd robotten
 2. **WiFi Forbindelse**: Vent på WiFi forbindelse (se Serial Monitor)
 3. **Kalibrering**: Tryk "Kalibrér" i web interface mens robotten står stille
-4. **Mål farten**: Følg "Mål farten" under Indstillinger. Robotten har ingen hjulsensorer, så rækkernes længde og afstand passer kun, når farten er målt
+4. **Mål farten**: Følg "Mål farten" under Indstillinger. Rækkernes længde og afstand passer kun, når farten er målt. Er der monteret hjulsensorer, måles de op samtidig
 5. **Plænens mål**: Skriv længde og bredde, og om plænen ligger til højre eller venstre for robotten
 6. **Rækkebredde**: Sæt den lidt mindre end knivens bredde, så rækkerne overlapper
 
