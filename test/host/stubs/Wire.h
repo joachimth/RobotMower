@@ -6,7 +6,7 @@ struct WireStub {
     void begin(int, int) {}
     void setClock(int) {}
     void beginTransmission(uint8_t a) { addr = a; written = 0; }
-    void write(uint8_t v) { if (written++ == 0) reg = v; }
+    void write(uint8_t v);
     uint8_t endTransmission(bool = true);
     void requestFrom(uint8_t a, uint8_t n);
     int available() { return count - pos; }

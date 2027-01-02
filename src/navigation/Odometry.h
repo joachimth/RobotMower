@@ -7,11 +7,11 @@
 #include "../hardware/IMU.h"
 
 /**
- * Odometry klasse - Anslår robottens position
+ * Odometry klasse - Beregner robottens position
  *
- * Robotten har ingen hjulsensorer. Positionen beregnes ud fra motorernes
- * hastighed (kalibreret fart) og IMU'ens retning. Hjulspin og modstand i
- * græsset kan ikke ses, så fejlen vokser med den kørte afstand.
+ * Retningen kommer fra IMU'en. Med hjulsensorer måles afstanden. Uden dem
+ * anslås den ud fra motorernes hastighed (kalibreret fart), og så kan modstand
+ * i græsset ikke ses. Hjulspin kan ikke ses i nogen af tilfældene.
  */
 class Odometry {
 public:
@@ -31,16 +31,23 @@ public:
     float getDistance() const { return distance; }
 
     /** Måling af farten: nulstil, kør ligeud og sammenlign med et målebånd */
-    void resetTrip() { trip = 0; }
+    void resetTrip();
     float getTrip() const { return trip; }
+
+    /** Samme strækning, anslået uden hjulsensorer (cm) og som pulser pr. hjul */
+    float getEstimatedTrip() const { return estimatedTrip; }
+    int getLeftPulses() const { return leftPulses; }
+    int getRightPulses() const { return rightPulses; }
 
 private:
     volatile float x = 0, y = 0;
     volatile float distance = 0;
     volatile float trip = 0;
     unsigned long lastUpdate = 0;
-    unsigned long stoppedSince = 0;
-    bool stopped = false;
+    volatile float estimatedTrip = 0;
+    volatile int leftPulses = 0, rightPulses = 0;
+    unsigned long poweredTime = 0;    // Sidst der var strøm på motorerne
+    unsigned long movedTime = 0;      // Sidst robotten bevægede sig
 };
 
 #endif // ODOMETRY_H

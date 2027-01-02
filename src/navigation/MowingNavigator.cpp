@@ -1,4 +1,5 @@
 #include "MowingNavigator.h"
+#include "../hardware/WheelSensors.h"
 #include "../system/Settings.h"
 #include "../utils/Math.h"
 
@@ -70,6 +71,11 @@ NavResult MowingNavigator::driveRow(bool entered) {
         movement->stop();
         return NAV_OBSTACLE;
     }
+    if (wheelSensors.isBlocked()) {
+        Logger::warning("Wheel not turning - backing off");
+        movement->stop();
+        return NAV_OBSTACLE;
+    }
 
     float heading = planner->getSteerHeading();
 
@@ -132,16 +138,17 @@ NavResult MowingNavigator::turnTo(float heading) {
     }
 
     float error = fabsf(MowerMath::angleDifference(imu->getHeading(), heading));
-    if (error < turnBestError - STUCK_TURN_DEGREES) {
+    bool bumped = obstacles->isBumperPressed(); // Bak fri, før der drejes videre
+    if (!bumped && error < turnBestError - STUCK_TURN_DEGREES) {
         turnBestError = error;
         turnProgressTime = now;
-    } else if (now - turnProgressTime > STUCK_TURN_TIME) {
+    } else if (bumped || now - turnProgressTime > STUCK_TURN_TIME) {
         if (++stuckCount > STUCK_ATTEMPTS) {
             movement->stop();
             stuckCount = 0;
             return NAV_STUCK;
         }
-        Logger::warning("Cannot turn - trying to get free");
+        Logger::warning(bumped ? "Bumper hit while turning - backing off" : "Cannot turn - trying to get free");
         movement->stop();
         motors->backward(MOTOR_BACKUP_SPEED);
         freeingUntil = now + 1000;
@@ -234,7 +241,12 @@ float MowingNavigator::pickSide() {
         return rightOk ? 1 : -1;
     }
 
-    // Plads til begge sider: vælg den frie, ellers den der allerede er klippet
+    // Plads til begge sider: væk fra den side der ramte
+    if (obstacles->getBumperSide() != 0) {
+        return -obstacles->getBumperSide();
+    }
+
+    // Ellers vælg den frie, ellers den der allerede er klippet
     float difference = sensors->getRightDistance() - sensors->getLeftDistance();
     if (fabsf(difference) > 20) {
         return difference > 0 ? 1 : -1;

@@ -39,6 +39,12 @@ inline void feedLoopWDT() {}
 extern int simPwm[40];
 inline void pinMode(int, int) {}
 inline void digitalWrite(int, int) {}
+#define INPUT_PULLUP 2
+#define FALLING 2
+#define IRAM_ATTR
+extern void (*simInterrupt[40])();
+inline int digitalPinToInterrupt(int pin) { return pin; }
+inline void attachInterrupt(int pin, void (*handler)(), int) { simInterrupt[pin] = handler; }
 unsigned long pulseIn(int pin, int level, unsigned long timeout);
 inline int analogRead(int) { return 0; }
 inline void analogReadResolution(int) {}

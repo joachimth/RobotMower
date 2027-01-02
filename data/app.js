@@ -278,6 +278,7 @@ function updateDashboard(data) {
 
     if (data.mowing) {
         showMowing(data);
+        if (window.onRobotStatus) window.onRobotStatus(data); // safety.js
     }
 
     // Battery

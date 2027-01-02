@@ -51,6 +51,8 @@
 #include "hardware/CuttingMechanism.h"
 #include "hardware/Battery.h"
 #include "hardware/AnalogSampler.h"
+#include "hardware/SafetySensors.h"
+#include "hardware/WheelSensors.h"
 #if ENABLE_PERIMETER
 #include "hardware/PerimeterReceiver.h"
 #include "system/PerimeterClient.h"
@@ -94,6 +96,7 @@ IMU imu;
 // Display display;
 CuttingMechanism cuttingMech;
 Battery battery;
+SafetySensors safetySensors;
 #if ENABLE_PERIMETER
 PerimeterReceiver perimeterReceiver;
 PerimeterClient perimeterClient;
@@ -186,6 +189,7 @@ void updateBattery();
 void updateWebStatus();
 void updateMotorCurrent();
 void checkMowingTime();
+void updateSafety();
 void checkSafetyConditions();
 bool requestManualDrive(int speed);
 #if ENABLE_PERIMETER
@@ -256,6 +260,8 @@ void setup() {
 // ============================================================================
 
 void loop() {
+    updateSafety();
+
     // Update timers
     if (sensorUpdateTimer.isExpired()) {
         updateSensors();
@@ -316,6 +322,7 @@ void loop() {
         errorResetRequested = false;
         if (stateManager.hasError()) {
             motors.clearEmergencyStop();
+            wheelSensors.clearProblem();
             stateManager.recoverFromError();
         }
     }
@@ -382,6 +389,10 @@ void initializeHardware() {
         }
     }
     #endif
+
+    // Stopknap, løft og kofanger sidder på samme I2C bus som IMU'en
+    safetySensors.begin();
+    wheelSensors.begin();
 
     // Display (deaktiveret for ESP32-WROOM-32U)
     // #if ENABLE_DISPLAY
@@ -484,6 +495,7 @@ void initializeWeb() {
     // Set hardware references for API
     webAPI.setHardwareReferences(&stateManager, &battery, &sensors, &imu, &motors, &cuttingMech);
 
+    webAPI.setSafetyReference(&safetySensors);
     webAPI.setMowingReferences(&navigator, &pathPlanner, &coverageMap, &odometry);
 
     #if ENABLE_PERIMETER
@@ -607,6 +619,9 @@ void handleManualState() {
         heldDirection = 0;
     }
 
+    // Med kofangeren trykket ind må der kun bakkes og drejes væk
+    bool againstBumper = obstacleAvoid.isBumperPressed() && command.left > 0 && command.right > 0;
+
     // Mistes forbindelsen mens der køres, kommer der ikke flere kommandoer
     bool expired = (command.left != 0 || command.right != 0) &&
                    millis() - command.time > MANUAL_COMMAND_TIMEOUT;
@@ -614,6 +629,9 @@ void handleManualState() {
         if (motors.isMoving()) {
             Logger::warning("No manual command received - stopping");
         }
+        movement.stop();
+        heldDirection = 0;
+    } else if (againstBumper) {
         movement.stop();
         heldDirection = 0;
     } else if (command.holdHeading) {
@@ -645,6 +663,9 @@ const char* requestCuttingStart() {
     if (stateManager.hasError()) {
         return "Robotten er i fejltilstand";
     }
+    if (safetySensors.getProblem() != nullptr) {
+        return safetySensors.getProblem();
+    }
     if (cuttingMech.isSafetyLocked()) {
         return "Kniven er låst";
     }
@@ -659,7 +680,7 @@ const char* requestCuttingStart() {
 
 // Lås kniven op eller i (kaldes fra web). Kan ikke låses op i fejltilstand.
 bool requestCuttingLock(bool locked) {
-    if (!locked && stateManager.hasError()) {
+    if (!locked && (stateManager.hasError() || safetySensors.getProblem() != nullptr)) {
         return false;
     }
     if (cuttingMech.isSafetyLocked() != locked) {
@@ -960,6 +981,34 @@ void handleErrorState() {
 // ============================================================================
 // UPDATE FUNCTIONS
 // ============================================================================
+
+/**
+ * Stopknap, løftekontakt, kofanger og hjulsensorer. Kører først i hvert loop().
+ * Fejlen skal nulstilles i web, så kniven aldrig starter igen af sig selv, når
+ * robotten sættes ned eller stopknappen trækkes ud.
+ */
+void updateSafety() {
+    safetySensors.update(stateManager.isActive());
+    obstacleAvoid.setBumper(safetySensors.isBumperLeft(), safetySensors.isBumperRight());
+
+    const char* problem = safetySensors.getProblem();
+    if (problem != nullptr) {
+        bool running = stateManager.isActive() || motors.isMoving() || cuttingMech.isRunning();
+        if (!cuttingMech.isSafetyLocked()) {
+            cuttingMech.emergencyStop();
+        }
+        if (running && !stateManager.hasError()) {
+            motors.emergencyStop();
+            stateManager.handleError(problem);
+        }
+        return;
+    }
+
+    problem = wheelSensors.getProblem();
+    if (problem != nullptr && stateManager.isActive()) {
+        stateManager.handleError(problem);
+    }
+}
 
 void updateSensors() {
     sensors.update();

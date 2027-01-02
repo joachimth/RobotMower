@@ -32,6 +32,17 @@ public:
     void update(Sensors* sensors);
 
     /**
+     * Kofangerens tilstand. Et tryk er en kritisk forhindring helt tæt på.
+     */
+    void setBumper(bool left, bool right);
+
+    /** Er kofangeren trykket ind? */
+    bool isBumperPressed() const { return bumperLeft || bumperRight; }
+
+    /** Hvor kofangeren er ramt: -1 venstre, +1 højre, 0 ingen eller begge */
+    int getBumperSide() const { return (int)bumperRight - (int)bumperLeft; }
+
+    /**
      * Tjek om der er forhindring
      * @return true hvis forhindring detekteret
      */
@@ -96,6 +107,9 @@ private:
     bool wideObstacle;
     AvoidanceDirection avoidanceDirection;
     float closestObstacleDistance;
+
+    bool bumperLeft = false;
+    bool bumperRight = false;
 
     // Sensors pointer
     Sensors* sensorsPtr;
