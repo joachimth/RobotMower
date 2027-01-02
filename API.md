@@ -76,6 +76,14 @@ Returnerer nuværende robot status.
     "bumperLeft": "ok",
     "bumperRight": "ok"
   },
+  "motorBattery": {
+    "enabled": true,
+    "voltage": 19.8,
+    "percentage": 65,
+    "isLow": false,
+    "bladeCurrent": 3.2,
+    "problem": ""
+  },
   "wheels": {
     "enabled": true,
     "restartNeeded": false,
@@ -231,12 +239,13 @@ Henter nuværende indstillinger.
   "stopButton": false,
   "liftSensor": false,
   "bumper": false,
+  "motorBattery": false,
   "wheelSensors": false,
   "cmPerPulse": 0
 }
 ```
 
-`stopButton`, `liftSensor`, `bumper` og `wheelSensors` fortæller, hvad der er monteret. `wheelSensors` virker efter genstart. `cmPerPulse` måles sammen med farten.
+`stopButton`, `liftSensor`, `bumper`, `motorBattery` og `wheelSensors` fortæller, hvad der er monteret. `wheelSensors` virker efter genstart. `cmPerPulse` måles sammen med farten.
 
 `fieldLength` og `fieldWidth` er plænens mål i cm set fra startpunktet (30-3000). `cruiseCmPerSec` ændres kun med fartmålingen herunder.
 

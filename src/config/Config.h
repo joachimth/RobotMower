@@ -65,6 +65,9 @@
 #define EXPANDER_BUMPER_LEFT    2      // GPA2: kofanger venstre
 #define EXPANDER_BUMPER_RIGHT   3      // GPA3: kofanger højre (brug ikke GPA7/GPB7 som input)
 
+// INA260 modul på motorbatteriet (I2C, samme bus)
+#define MOTOR_BATTERY_ADDR      0x40   // A0 og A1 til GND
+
 // Hjulsensorer (Hall, open collector). Bruges kun når de er slået til i web.
 // GPIO 13 er ellers MOTOR_RIGHT_L_EN: med hjulsensorer skal L_EN på højre
 // driver forbindes til R_EN i stedet
@@ -192,9 +195,18 @@
 #define BATTERY_CRITICAL_VOLTAGE    10.0   // Kritisk batteri - stop operation
 #define BATTERY_MIN_VOLTAGE         9.0    // Absolut minimum
 
-// Motor batteri (18V - 5S LiPo) - kun til reference
+// Motor batteri (18V - 5S LiPo). Måles kun med INA260 modulet, som slås til i web.
 #define MOTOR_BATTERY_MAX_VOLTAGE   21.0   // Fuldt ladet (5S LiPo)
 #define MOTOR_BATTERY_NOMINAL       18.5   // Nominal spænding
+#define MOTOR_BATTERY_RECHARGED     19.5   // Herover regnes et fladt batteri for opladet eller skiftet
+#define MOTOR_BATTERY_LOW           17.5   // Hold pause (3,5 V pr. celle)
+#define MOTOR_BATTERY_CRITICAL      16.5   // Fejl (3,3 V pr. celle)
+#define MOTOR_BATTERY_PRESENT       6.0    // Herunder er batteriet eller ledningen ikke tilsluttet
+#define MOTOR_BATTERY_LOW_TIME      5000   // Spændingen dykker kort, når motorerne starter (ms)
+#define MOTOR_BATTERY_CRITICAL_TIME 2000   // (ms)
+#define MOTOR_BATTERY_POLL_INTERVAL 100    // Tid mellem målinger (ms)
+#define BLADE_CURRENT_MAX           10.0   // Relæets grænse (A)
+#define BLADE_CURRENT_TIME          2000   // Kniven må trække mere så længe under opstart (ms)
 
 #define BATTERY_PRESENT_VOLTAGE     6.0    // Under dette ved opstart er ledningen ikke tilsluttet
 

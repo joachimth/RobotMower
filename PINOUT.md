@@ -61,6 +61,8 @@ Komplet pin mapping for Robot Plæneklipper projektet - **ESP32-WROOM-32U 38-Pin
 | Stopknap | målepunkt | GPA0 på modulet | - | Digital In | I serie med relæets 5V |
 | Løftekontakt | målepunkt | GPA1 på modulet | - | Digital In | I serie med relæets 5V |
 | Kofanger | venstre/højre | GPA2/GPA3 på modulet | - | Digital In | NC kontakt til GND |
+| **Motorbatteri (valgfri)** |
+| INA260 modul | SDA/SCL | GPIO 21/22 | - | I2C | Adresse 0x40, deler bus med IMU |
 | **Hjulsensorer (valgfri)** |
 | Venstre hjul | Hall | GPIO 19 | - | Digital In | Open collector, intern pull-up |
 | Højre hjul | Hall | GPIO 13 | - | Digital In | L_EN på højre driver skal flyttes, se nedenfor |
@@ -344,6 +346,38 @@ Robotten kører som før uden. Hver del slås til i web interfacet under "Sikker
 | Ledning af, eller modulet svarer ikke | Som udløst. Robotten kører ikke |
 
 **Prøv det, før kniven sidder på:** Lås kniven op og start relæet, tryk på stopknappen, og løft derefter robotten lige op. Relæet skal slippe hver gang, og web interfacet skal vise "Udløst". En kortslutning til 5V kan firmwaren ikke se, så gentag prøven jævnligt.
+
+---
+
+### Måler på motorbatteriet (valgfri)
+
+Et INA260 modul måler motorbatteriets spænding og knivens strøm.
+
+```
+5S LiPo + ──[Sikring]──┬──► motordrivernes B+
+                       │
+                       └──► IN+ [INA260] IN- ──► COM på knivens relæ
+```
+
+| INA260 | Til |
+|---|---|
+| VCC | 3.3V (**ikke** 5V, ellers får SDA og SCL 5V) |
+| GND | Fælles GND |
+| SDA / SCL | GPIO 21 / GPIO 22 |
+| VBUS | IN+ (på mange moduler er de forbundet fra fabrikken) |
+| A0, A1 | GND (adresse 0x40) |
+
+- Kun knivens strøm må gå gennem modulet. Det tåler højst 15 A.
+- Slå det til i web under "Sikkerhed og hjul". Svarer modulet ikke, kører robotten ikke.
+- Sammenlign spændingen i web med et multimeter første gang.
+
+| Det sker | Robotten gør |
+|---|---|
+| Under 17,5 V i 5 sekunder | Holder pause. Kan fortsætte, når batteriet er over 19,5 V |
+| Under 16,5 V i 2 sekunder | Fejl |
+| Kniven trækker over 10 A i 2 sekunder | Fejl. 10 A er relæets grænse |
+
+Grænserne passer til 5S LiPo og kan ændres i `Config.h`. Robotten bruger stadig lidt strøm, når den er stoppet, så tag et fladt batteri af.
 
 ---
 

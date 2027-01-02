@@ -27,3 +27,7 @@ g++ -std=c++17 -O2 -Wall -Wno-format -Istubs -o "$OUT/perimeter" perimeter.cpp \
 g++ -std=c++17 -O1 -Wall -Wno-format -Istubs -o "$OUT/safety" safety.cpp \
     ../../src/hardware/SafetySensors.cpp ../../src/system/Settings.cpp
 "$OUT/safety"
+
+g++ -std=c++17 -O1 -Wall -Wno-format -Istubs -o "$OUT/battery" battery.cpp \
+    ../../src/hardware/MotorBattery.cpp ../../src/system/Settings.cpp
+"$OUT/battery"

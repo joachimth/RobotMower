@@ -6,6 +6,7 @@
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
 #include "../hardware/SafetySensors.h"
+#include "../hardware/MotorBattery.h"
 #include "../hardware/WheelSensors.h"
 #include "../navigation/MowingNavigator.h"
 #include "../system/Settings.h"
@@ -374,6 +375,7 @@ void WebAPI::handleUpdateSettings(AsyncWebServerRequest *request) {
     next.stopButton = doc["stopButton"] | (bool)settings.stopButton;
     next.liftSensor = doc["liftSensor"] | (bool)settings.liftSensor;
     next.bumper = doc["bumper"] | (bool)settings.bumper;
+    next.motorBattery = doc["motorBattery"] | (bool)settings.motorBattery;
     next.wheelSensors = doc["wheelSensors"] | (bool)settings.wheelSensors;
     next.save(); // Begrænser også værdierne
     settings = next;
@@ -464,6 +466,18 @@ String WebAPI::createStatusJSON() {
         safety["bumperRight"] = SafetySensors::stateName(safetyPtr->getBumperRight());
     }
 
+    // Motorbatteri og knivens strøm
+    if (motorBatteryPtr != nullptr) {
+        const char* problem = motorBatteryPtr->getProblem();
+        JsonObject motorBattery = doc["motorBattery"].to<JsonObject>();
+        motorBattery["enabled"] = (bool)settings.motorBattery;
+        motorBattery["voltage"] = motorBatteryPtr->getVoltage();
+        motorBattery["percentage"] = motorBatteryPtr->getPercentage();
+        motorBattery["isLow"] = motorBatteryPtr->isLow();
+        motorBattery["bladeCurrent"] = motorBatteryPtr->getBladeCurrent();
+        motorBattery["problem"] = problem != nullptr ? problem : "";
+    }
+
     // Hjulsensorer
     const char* wheelProblem = wheelSensors.getProblem();
     JsonObject wheels = doc["wheels"].to<JsonObject>();
@@ -543,6 +557,7 @@ String WebAPI::createSettingsJSON() {
     doc["stopButton"] = (bool)settings.stopButton;
     doc["liftSensor"] = (bool)settings.liftSensor;
     doc["bumper"] = (bool)settings.bumper;
+    doc["motorBattery"] = (bool)settings.motorBattery;
     doc["wheelSensors"] = (bool)settings.wheelSensors;
     doc["cmPerPulse"] = (float)settings.cmPerPulse;
 

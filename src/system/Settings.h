@@ -27,6 +27,7 @@ struct Settings {
     volatile bool stopButton = false;
     volatile bool liftSensor = false;
     volatile bool bumper = false;
+    volatile bool motorBattery = false;                   // INA260 modul
     volatile bool wheelSensors = false;                   // Virker efter genstart
     volatile float cmPerPulse = 0;                        // Måles i web, 0 = ikke målt
 
