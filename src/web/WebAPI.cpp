@@ -245,6 +245,14 @@ void WebAPI::setupRoutes() {
         handlePerimeterCalibrate(request);
     });
 
+    server->on("/api/perimeter/enable", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        handlePerimeterGuard(request, true);
+    });
+
+    server->on("/api/perimeter/disable", HTTP_POST, [this](AsyncWebServerRequest *request) {
+        handlePerimeterGuard(request, false);
+    });
+
     server->on("/api/return-to-base", HTTP_POST, [this](AsyncWebServerRequest *request) {
         handleReturnToBase(request);
     });
@@ -457,7 +465,9 @@ String WebAPI::createStatusJSON() {
         perimeter["hasSignal"] = perimeterReceiverPtr->hasSignal();
         perimeter["isInside"] = perimeterReceiverPtr->isInside();
         perimeter["signalStrength"] = perimeterReceiverPtr->getSignalStrength();
-        perimeter["direction"] = perimeterReceiverPtr->getDirectionString();
+        perimeter["calibrated"] = perimeterReceiverPtr->isCalibrated();
+        perimeter["calibration"] = perimeterReceiverPtr->getCalibrationString();
+        perimeter["guardEnabled"] = perimeterReceiverPtr->isGuardEnabled();
         perimeter["distanceToCable"] = perimeterReceiverPtr->getDistanceToCable();
 
         if (perimeterClientPtr != nullptr) {
@@ -721,7 +731,9 @@ void WebAPI::handlePerimeterStatus(AsyncWebServerRequest *request) {
         receiver["isOutside"] = perimeterReceiverPtr->isOutside();
         receiver["signalStrength"] = perimeterReceiverPtr->getSignalStrength();
         receiver["signalMagnitude"] = perimeterReceiverPtr->getSignalMagnitude();
-        receiver["direction"] = perimeterReceiverPtr->getDirectionString();
+        receiver["calibrated"] = perimeterReceiverPtr->isCalibrated();
+        receiver["calibration"] = perimeterReceiverPtr->getCalibrationString();
+        receiver["guardEnabled"] = perimeterReceiverPtr->isGuardEnabled();
         receiver["distanceToCable"] = perimeterReceiverPtr->getDistanceToCable();
     }
 
@@ -781,15 +793,28 @@ void WebAPI::handlePerimeterCalibrate(AsyncWebServerRequest *request) {
         return;
     }
 
-    if (!perimeterReceiverPtr->isEnabled()) {
-        request->send(400, "application/json", "{\"error\":\"Perimeter receiver is disabled - check PERIMETER_SIGNAL_PIN\"}");
+    if (stateManagerPtr != nullptr && stateManagerPtr->isActive()) {
+        request->send(409, "application/json", "{\"error\":\"Stop the robot first\"}");
         return;
     }
 
-    Logger::info("API: Perimeter calibration requested - place coil on wire!");
-    perimeterReceiverPtr->calibrate();
+    if (!perimeterReceiverPtr->startCalibration()) {
+        request->send(400, "application/json", "{\"error\":\"Perimeter receiver gives no measurements\"}");
+        return;
+    }
+
+    Logger::info("API: Perimeter calibration started");
     request->send(200, "application/json",
-        "{\"status\":\"calibrated\",\"message\":\"Perimeter calibration complete\"}");
+        "{\"status\":\"calibrating\",\"message\":\"Result is in perimeter.calibration in /api/status\"}");
+}
+
+void WebAPI::handlePerimeterGuard(AsyncWebServerRequest *request, bool enabled) {
+    if (perimeterReceiverPtr == nullptr || !perimeterReceiverPtr->setGuardEnabled(enabled)) {
+        request->send(400, "application/json", "{\"error\":\"Calibrate the perimeter wire first\"}");
+        return;
+    }
+    Logger::info(enabled ? "API: Perimeter guard ON" : "API: Perimeter guard OFF - robot ignores the wire!");
+    request->send(200, "application/json", enabled ? "{\"guardEnabled\":true}" : "{\"guardEnabled\":false}");
 }
 
 void WebAPI::handleReturnToBase(AsyncWebServerRequest *request) {

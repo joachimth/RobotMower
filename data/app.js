@@ -51,6 +51,8 @@ function initializeEventListeners() {
     // IMU Calibration buttons
     document.getElementById('btnCalibrateGyro').addEventListener('click', handleCalibrateGyro);
     document.getElementById('btnCalibrateMag').addEventListener('click', handleCalibrateMag);
+    document.getElementById('btnCalibratePerimeter').addEventListener('click', handleCalibratePerimeter);
+    document.getElementById('btnPerimeterGuard').addEventListener('click', handlePerimeterGuard);
     document.getElementById('btnCancelCalibration').addEventListener('click', handleCancelCalibration);
 
     // Manual control buttons
@@ -321,6 +323,10 @@ function updateDashboard(data) {
         updateSensors(data.sensors);
     }
 
+    if (data.perimeter) {
+        updatePerimeter(data.perimeter);
+    }
+
     // Uptime
     if (data.uptime) {
         const uptimeSeconds = Math.floor(data.uptime / 1000);
@@ -338,10 +344,58 @@ function updateDashboard(data) {
     }
 }
 
+// Perimeterkabel
+
+const PERIMETER_STATES = {
+    INSIDE: 'Inden for kablet',
+    OUTSIDE: 'UDEN FOR kablet',
+    NO_SIGNAL: 'Intet signal',
+    NOT_CALIBRATED: 'Ikke kalibreret',
+    DISABLED: 'Modtageren måler ikke'
+};
+
+let perimeterGuardEnabled = false;
+let perimeterCalibration = null;
+
+function updatePerimeter(perimeter) {
+    const ignored = perimeter.calibrated && !perimeter.guardEnabled ? ' (kablet er slået fra)' : '';
+    document.getElementById('perimeterState').textContent = (PERIMETER_STATES[perimeter.state] || perimeter.state) + ignored;
+
+    const distance = perimeter.hasSignal && perimeter.distanceToCable < 999 ? `, ca. ${perimeter.distanceToCable} cm til kablet` : '';
+    document.getElementById('perimeterSignal').textContent = `${perimeter.signalStrength}%${distance}`;
+    document.getElementById('perimeterSender').textContent =
+        !perimeter.senderConnected ? 'Ingen forbindelse' : (perimeter.senderRunning ? 'Sender' : `Stoppet (${perimeter.senderState})`);
+
+    perimeterGuardEnabled = perimeter.guardEnabled;
+    const guardButton = document.getElementById('btnPerimeterGuard');
+    guardButton.textContent = perimeterGuardEnabled ? 'Slå kabel fra' : 'Slå kabel til';
+    guardButton.disabled = !perimeter.calibrated;
+
+    document.getElementById('btnCalibratePerimeter').disabled = perimeter.calibration === 'RUNNING';
+    if (perimeterCalibration === 'RUNNING' && perimeter.calibration === 'OK') {
+        addLog('info', 'Kablet er kalibreret, og robotten holder sig nu inden for det');
+    } else if (perimeterCalibration === 'RUNNING' && perimeter.calibration === 'FAILED') {
+        addLog('error', 'Kalibrering af kablet mislykkedes. Tænd senderen, og stil fronten 1 meter fra kablet.');
+    }
+    perimeterCalibration = perimeter.calibration;
+}
+
+function handleCalibratePerimeter() {
+    sendCommand('/api/perimeter/calibrate', 'Kalibrerer kablet, lad robotten stå stille', 'Kablet kan ikke kalibreres');
+}
+
+function handlePerimeterGuard() {
+    if (perimeterGuardEnabled && !confirm('Uden kablet kan robotten køre ud af haven. Slå kablet fra?')) {
+        return;
+    }
+    const action = perimeterGuardEnabled ? 'disable' : 'enable';
+    sendCommand(`/api/perimeter/${action}`, perimeterGuardEnabled ? 'Kablet er slået fra' : 'Kablet er slået til', 'Kablet kunne ikke ændres');
+}
+
 const STATE_NAMES = {
     IDLE: 'Klar', MANUAL: 'Manuel kørsel', CALIBRATING: 'Kalibrerer', MOWING: 'Klipper',
     TURNING: 'Vender', AVOIDING: 'Kører uden om noget', RETURNING: 'Kører hjem',
-    SEARCHING_SIGNAL: 'Søger efter kablet', CHARGING: 'Lader', ERROR: 'Fejl'
+    CHARGING: 'Lader', ERROR: 'Fejl'
 };
 const ERROR_NAMES = {
     'Robot tilted': 'Robotten er løftet eller vippet',

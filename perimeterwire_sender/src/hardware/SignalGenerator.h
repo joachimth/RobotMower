@@ -5,13 +5,10 @@
 #include "../config/Config.h"
 
 /**
- * SignalGenerator - Genererer perimeter wire signal
+ * SignalGenerator - Sender mønsteret fra PerimeterSignal.h ud i kablet
  *
- * Genererer et pseudo-random signal ved 3.2 kHz carrier frekvens
- * kompatibelt med Ardumower standard.
- *
- * Signalet skifter mellem høj (4808 Hz) og lav (2404 Hz) pulsbredde
- * baseret på en kodet sekvens.
+ * En timer vender strømmen direkte i et interrupt, så mønsteret er præcist,
+ * også mens web serveren har travlt.
  */
 class SignalGenerator {
 public:
@@ -23,92 +20,66 @@ public:
      */
     bool begin();
 
-    /**
-     * Starter signal udsendelse
-     */
+    /** Starter signal udsendelse */
     void start();
 
-    /**
-     * Stopper signal udsendelse
-     */
+    /** Stopper signal udsendelse */
     void stop();
 
-    /**
-     * Opdaterer signal generatoren (skal kaldes i loop)
-     */
+    /** Måler strøm og genstarter efter overstrøm (kaldes i loop) */
     void update();
 
-    /**
-     * Tjekker om signalet kører
-     * @return true hvis signal udsendes
-     */
-    bool isRunning() const { return _running; }
-
-    /**
-     * Henter nuværende tilstand
-     * @return SenderState enum værdi
-     */
-    SenderState getState() const { return _state; }
-
-    /**
-     * Henter tilstand som tekst
-     * @return Tilstandsnavn som String
-     */
-    String getStateString() const;
-
-    /**
-     * Henter strømmåling i mA
-     * @return Strøm i milliampere
-     */
-    float getCurrentMA() const { return _currentMA; }
-
-    /**
-     * Tjekker for overstrøm
-     * @return true hvis strømmen er over grænsen
-     */
-    bool isOvercurrent() const { return _currentMA > CURRENT_MAX_MA; }
-
-    /**
-     * Nulstiller efter fejl
-     */
+    /** Nulstiller fejl og starter signalet igen */
     void reset();
 
-    /**
-     * Henter signal statistik
-     */
+    bool isRunning() const { return _running; }
+    SenderState getState() const { return _state; }
+    String getStateString() const;
+
+    /** Er der en strømsensor? Uden den er strømmen ukendt (0). */
+    bool hasCurrentSensor() const { return _mvPerAmp > 0; }
+
+    /** Strøm i kablet i mA */
+    float getCurrentMA() const { return _currentMA; }
+
+    bool isOvercurrent() const { return _currentMA > CURRENT_MAX_MA; }
+
+    /** false hvis strømmen er så lav, at kablet nok er brudt */
+    bool isWireOk() const;
+
     unsigned long getRuntime() const;
     unsigned long getCycleCount() const { return _cycleCount; }
 
 private:
     volatile bool _running;
     bool _initialized;
-    SenderState _state;
+    volatile SenderState _state;
 
-    // Signal timing
-    uint8_t _ticksLeft;
-    SemaphoreHandle_t _mutex = nullptr;
-    TaskHandle_t _task = nullptr;
-    hw_timer_t* _timer = nullptr;
-    uint8_t _currentBitIndex;
-    bool _currentPolarity;
+    // Bruges af interruptet
+    hw_timer_t* _timer;
+    portMUX_TYPE _mux;
+    int8_t _levels[PERIMETER_CODE_TICKS];
+    volatile int _tick;
+    volatile unsigned long _cycleCount;
+    volatile unsigned long _startTime;
 
     // Strømmåling
+    float _mvPerAmp;        // 0 = ingen sensor
+    float _restMv;          // Spænding uden strøm
+    float _restVariance;    // Målestøj uden strøm
     float _currentMA;
-    float _currentSamples[CURRENT_SAMPLES];
-    uint8_t _currentSampleIndex;
+    double _sumSquares;
+    int _sampleCount;
     unsigned long _lastCurrentCheck;
 
-    // Statistik
-    unsigned long _startTime;
-    volatile unsigned long _cycleCount;
+    // Genstart efter overstrøm
+    unsigned long _overcurrentTime;
+    int _restartCount;
 
-    // Private metoder
     static void onTimer(void* arg);
-    static void signalTask(void* arg);
-    void outputOff();
-    void updateCurrentReading();
-    void checkOvercurrent();
-    void generateNextBit();
+    void startOutput();
+    void detectCurrentSensor();
+    void checkCurrent();
 };
 
 #endif // SIGNAL_GENERATOR_H

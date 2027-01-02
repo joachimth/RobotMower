@@ -111,6 +111,7 @@ private:
     void handlePerimeterStart(AsyncWebServerRequest *request);
     void handlePerimeterStop(AsyncWebServerRequest *request);
     void handlePerimeterCalibrate(AsyncWebServerRequest *request);
+    void handlePerimeterGuard(AsyncWebServerRequest *request, bool enabled);
     void handleReturnToBase(AsyncWebServerRequest *request);
     #endif
 

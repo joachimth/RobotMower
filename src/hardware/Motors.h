@@ -139,7 +139,7 @@ private:
     int constrainSpeed(int speed);
 
     /**
-     * Læs strøm fra analog pin med gennemsnit
+     * Læs strøm fra analog pin
      * @param pin ADC pin at læse
      * @return Strøm i Ampere
      */

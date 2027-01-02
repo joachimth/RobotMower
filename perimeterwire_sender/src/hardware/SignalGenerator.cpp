@@ -1,23 +1,29 @@
 #include "SignalGenerator.h"
+#include <soc/gpio_reg.h>
 
-// ============================================================================
-// CONSTRUCTOR
-// ============================================================================
+static const uint32_t MASK_A = 1UL << DRIVER_PIN_A;
+static const uint32_t MASK_B = 1UL << DRIVER_PIN_B;
 
 SignalGenerator::SignalGenerator()
     : _running(false)
     , _initialized(false)
     , _state(SENDER_OFF)
-    , _ticksLeft(0)
-    , _currentBitIndex(0)
-    , _currentPolarity(true)
-    , _currentMA(0)
-    , _currentSampleIndex(0)
-    , _lastCurrentCheck(0)
-    , _startTime(0)
+    , _timer(nullptr)
+    , _mux(portMUX_INITIALIZER_UNLOCKED)
+    , _tick(0)
     , _cycleCount(0)
+    , _startTime(0)
+    , _mvPerAmp(0)
+    , _restMv(0)
+    , _restVariance(0)
+    , _currentMA(0)
+    , _sumSquares(0)
+    , _sampleCount(0)
+    , _lastCurrentCheck(0)
+    , _overcurrentTime(0)
+    , _restartCount(0)
 {
-    memset(_currentSamples, 0, sizeof(_currentSamples));
+    perimeterBuildLevels(_levels);
 }
 
 // ============================================================================
@@ -29,154 +35,107 @@ bool SignalGenerator::begin() {
 
     Serial.println("[SignalGen] Initializing signal generator...");
 
-    // Konfigurer PWM pins
-    pinMode(DRIVER_PWM_A, OUTPUT);
-    pinMode(DRIVER_PWM_B, OUTPUT);
+    pinMode(DRIVER_PIN_A, OUTPUT);
+    pinMode(DRIVER_PIN_B, OUTPUT);
     pinMode(DRIVER_ENABLE, OUTPUT);
+    digitalWrite(DRIVER_PIN_A, LOW);
+    digitalWrite(DRIVER_PIN_B, LOW);
+    digitalWrite(DRIVER_ENABLE, LOW);
 
-    // Konfigurer strømmåling
-    pinMode(CURRENT_SENSE_PIN, INPUT);
-
-    // Konfigurer status LED
     pinMode(STATUS_LED_PIN, OUTPUT);
     digitalWrite(STATUS_LED_PIN, LOW);
 
-    // PWM (ESP32 Arduino Core 3.x API)
-    if (!ledcAttach(DRIVER_PWM_A, PWM_FREQUENCY, PWM_RESOLUTION) ||
-        !ledcAttach(DRIVER_PWM_B, PWM_FREQUENCY, PWM_RESOLUTION)) {
-        Serial.println("[SignalGen] ERROR: PWM setup failed");
-        return false;
-    }
+    detectCurrentSensor();
 
-    // Start med output off
-    outputOff();
-
-    // Disable driver
-    digitalWrite(DRIVER_ENABLE, LOW);
-
-    // Signalet skifter hvert 208 us, hvilket loop() ikke kan ramme. En timer
-    // vækker derfor en task med høj prioritet, som sætter udgangen.
-    _mutex = xSemaphoreCreateMutex();
-    if (_mutex == nullptr ||
-        xTaskCreatePinnedToCore(signalTask, "signal", 4096, this, configMAX_PRIORITIES - 2, &_task, 1) != pdPASS) {
-        Serial.println("[SignalGen] ERROR: Could not start signal task");
-        return false;
-    }
     _timer = timerBegin(1000000); // 1 MHz = 1 us pr. tick
     if (_timer == nullptr) {
         Serial.println("[SignalGen] ERROR: Could not start timer");
         return false;
     }
     timerAttachInterruptArg(_timer, &SignalGenerator::onTimer, this);
-    timerAlarm(_timer, SIGNAL_BIT_DURATION_US, true, 0);
+    timerAlarm(_timer, PERIMETER_TICK_US, true, 0);
 
     _initialized = true;
-    _state = SENDER_OFF;
-
     Serial.println("[SignalGen] Initialization complete");
     return true;
 }
 
 void SignalGenerator::start() {
-    if (!_initialized) {
-        Serial.println("[SignalGen] ERROR: Not initialized!");
-        return;
-    }
+    _restartCount = 0;
+    startOutput();
+}
 
-    if (_running) {
-        Serial.println("[SignalGen] Already running");
-        return;
-    }
+void SignalGenerator::startOutput() {
+    if (!_initialized || _running) return;
 
-    Serial.println("[SignalGen] Starting signal output...");
-
-    _state = SENDER_STARTING;
-    _currentBitIndex = 0;
-    _currentPolarity = true;
-    _cycleCount = 0;
-
-    // Enable driver
     digitalWrite(DRIVER_ENABLE, HIGH);
-    delay(10);  // Vent på driver stabilisering
+    digitalWrite(STATUS_LED_PIN, HIGH);
 
-    // Start signal
-    xSemaphoreTake(_mutex, portMAX_DELAY);
+    portENTER_CRITICAL(&_mux);
+    _tick = 0;
+    _cycleCount = 0;
     _startTime = millis();
-    _ticksLeft = 0;
     _state = SENDER_RUNNING;
     _running = true;
-    xSemaphoreGive(_mutex);
-
-    // Tænd status LED
-    digitalWrite(STATUS_LED_PIN, HIGH);
+    portEXIT_CRITICAL(&_mux);
 
     Serial.println("[SignalGen] Signal output started");
 }
 
 void SignalGenerator::stop() {
-    if (!_running) return;
-
-    Serial.println("[SignalGen] Stopping signal output...");
-
-    // Stop output. Mutex sikrer at signal task'en ikke tænder igen bagefter.
-    xSemaphoreTake(_mutex, portMAX_DELAY);
+    // Låsen sikrer at interruptet ikke tænder udgangen igen bagefter
+    portENTER_CRITICAL(&_mux);
     _running = false;
     _state = SENDER_OFF;
-    outputOff();
-    xSemaphoreGive(_mutex);
+    REG_WRITE(GPIO_OUT_W1TC_REG, MASK_A | MASK_B);
+    portEXIT_CRITICAL(&_mux);
 
-    // Disable driver
     digitalWrite(DRIVER_ENABLE, LOW);
-
-    // Sluk status LED
     digitalWrite(STATUS_LED_PIN, LOW);
+    _currentMA = 0;
 
     Serial.println("[SignalGen] Signal output stopped");
+}
+
+void SignalGenerator::reset() {
+    Serial.println("[SignalGen] Resetting...");
+    stop();
+    start();
 }
 
 void SignalGenerator::update() {
     if (!_initialized) return;
 
-    // Opdater strømmåling
-    unsigned long now = millis();
-    if (now - _lastCurrentCheck >= CURRENT_CHECK_INTERVAL) {
-        updateCurrentReading();
-        _lastCurrentCheck = now;
+    checkCurrent();
 
-        // Tjek for overstrøm
-        if (_running) {
-            checkOvercurrent();
-        }
+    if (_state == SENDER_OVERCURRENT && _restartCount < AUTO_RESTART_MAX &&
+        millis() - _overcurrentTime >= AUTO_RESTART_DELAY) {
+        _restartCount++;
+        Serial.printf("[SignalGen] Restart after overcurrent, attempt %d of %d\n", _restartCount, AUTO_RESTART_MAX);
+        startOutput();
+    }
+
+    // Kører det stabilt igen, gælder forsøgene forfra
+    if (_restartCount > 0 && _running && getRuntime() > 60000) {
+        _restartCount = 0;
     }
 }
 
 String SignalGenerator::getStateString() const {
     switch (_state) {
         case SENDER_OFF:         return "OFF";
-        case SENDER_STARTING:    return "STARTING";
         case SENDER_RUNNING:     return "RUNNING";
-        case SENDER_ERROR:       return "ERROR";
         case SENDER_OVERCURRENT: return "OVERCURRENT";
         default:                 return "UNKNOWN";
     }
 }
 
-void SignalGenerator::reset() {
-    Serial.println("[SignalGen] Resetting...");
-
-    stop();
-    _state = SENDER_OFF;
-    _currentMA = 0;
-    _cycleCount = 0;
-
-    // Nulstil strømsamples
-    memset(_currentSamples, 0, sizeof(_currentSamples));
-    _currentSampleIndex = 0;
+bool SignalGenerator::isWireOk() const {
+    return !hasCurrentSensor() || !_running || getRuntime() < 2000 || _currentMA >= CURRENT_WIRE_MIN_MA;
 }
 
 unsigned long SignalGenerator::getRuntime() const {
-    if (!_running || _startTime == 0) return 0;
-    return millis() - _startTime;
+    return _running ? millis() - _startTime : 0;
 }
 
 // ============================================================================
@@ -184,104 +143,82 @@ unsigned long SignalGenerator::getRuntime() const {
 // ============================================================================
 
 void ARDUINO_ISR_ATTR SignalGenerator::onTimer(void* arg) {
-    BaseType_t higherPriorityTaskWoken = pdFALSE;
-    vTaskNotifyGiveFromISR(static_cast<SignalGenerator*>(arg)->_task, &higherPriorityTaskWoken);
-    portYIELD_FROM_ISR(higherPriorityTaskWoken);
+    SignalGenerator* self = static_cast<SignalGenerator*>(arg);
+
+    portENTER_CRITICAL_ISR(&self->_mux);
+    if (self->_running) {
+        bool forward = self->_levels[self->_tick] > 0;
+        REG_WRITE(GPIO_OUT_W1TC_REG, forward ? MASK_B : MASK_A);
+        REG_WRITE(GPIO_OUT_W1TS_REG, forward ? MASK_A : MASK_B);
+
+        self->_tick = self->_tick + 1;
+        if (self->_tick >= PERIMETER_CODE_TICKS) {
+            self->_tick = 0;
+            self->_cycleCount = self->_cycleCount + 1;
+        }
+    }
+    portEXIT_CRITICAL_ISR(&self->_mux);
 }
 
-void SignalGenerator::signalTask(void* arg) {
-    SignalGenerator* self = static_cast<SignalGenerator*>(arg);
-    while (true) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        if (!self->_running) {
-            continue;
-        }
-        xSemaphoreTake(self->_mutex, portMAX_DELAY);
-        if (self->_running) {
-            self->generateNextBit();
-        }
-        xSemaphoreGive(self->_mutex);
+// Kaldes før der er strøm i kablet
+void SignalGenerator::detectCurrentSensor() {
+    const int SAMPLES = 500;
+    double sum = 0;
+    double sumSquares = 0;
+    for (int i = 0; i < SAMPLES; i++) {
+        double value = analogReadMilliVolts(CURRENT_SENSE_PIN);
+        sum += value;
+        sumSquares += value * value;
+        delayMicroseconds(200);
+    }
+    _restMv = sum / SAMPLES;
+    _restVariance = max(0.0, sumSquares / SAMPLES - (double)_restMv * _restMv);
+
+    if (CURRENT_SENSE_FB) {
+        _mvPerAmp = CURRENT_FB_MV_PER_A;
+    } else if (_restMv > CURRENT_ACS_MIN_MV && _restMv < CURRENT_ACS_MAX_MV) {
+        _mvPerAmp = CURRENT_ACS_MV_PER_A;
+    }
+
+    if (hasCurrentSensor()) {
+        Serial.printf("[SignalGen] Current sensor found, %.0f mV at rest\n", _restMv);
+    } else {
+        Serial.printf("[SignalGen] No current sensor (%.0f mV) - adjust max 1 A with a multimeter\n", _restMv);
     }
 }
 
-// Kaldes hvert SIGNAL_BIT_DURATION_US (208 us)
-void SignalGenerator::generateNextBit() {
-    if (_ticksLeft > 0) {
-        _ticksLeft--;
+void SignalGenerator::checkCurrent() {
+    if (!hasCurrentSensor()) return;
+
+    // Strømmen skifter retning hele tiden, så der regnes effektivværdi (RMS)
+    // over mange målinger fordelt på tilfældige steder i mønsteret
+    for (int i = 0; i < 4; i++) {
+        double value = analogReadMilliVolts(CURRENT_SENSE_PIN) - _restMv;
+        _sumSquares += value * value;
+        _sampleCount++;
+    }
+    if (millis() - _lastCurrentCheck < CURRENT_CHECK_INTERVAL) {
         return;
     }
+    _lastCurrentCheck = millis();
 
-    // Halvperioden er 208 us for et 1-tal og 416 us for et 0
-    _ticksLeft = (SIGNAL_CODE[_currentBitIndex] == 1) ? 0 : 1;
+    double meanSquare = max(0.0, _sumSquares / _sampleCount - _restVariance);
+    float measured = sqrt(meanSquare) / _mvPerAmp * 1000.0;
+    _sumSquares = 0;
+    _sampleCount = 0;
 
-    if (_currentPolarity) {
-        // Positiv halvperiode: B lav, A høj
-        ledcWrite(DRIVER_PWM_B, 0);
-        ledcWrite(DRIVER_PWM_A, SIGNAL_DUTY_CYCLE);
-    } else {
-        // Negativ halvperiode: A lav, B høj
-        ledcWrite(DRIVER_PWM_A, 0);
-        ledcWrite(DRIVER_PWM_B, SIGNAL_DUTY_CYCLE);
-
-        // Gå til næste bit efter fuld periode
-        _currentBitIndex++;
-        if (_currentBitIndex >= SIGNAL_CODE_LENGTH) {
-            _currentBitIndex = 0;
-            _cycleCount = _cycleCount + 1;
-        }
+    if (!_running) {
+        _currentMA = 0;
+        return;
     }
+    _currentMA += 0.5 * (measured - _currentMA);
 
-    _currentPolarity = !_currentPolarity;
-}
-
-void SignalGenerator::outputOff() {
-    ledcWrite(DRIVER_PWM_A, 0);
-    ledcWrite(DRIVER_PWM_B, 0);
-}
-
-void SignalGenerator::updateCurrentReading() {
-    // Læs ADC værdi
-    int adcValue = analogRead(CURRENT_SENSE_PIN);
-
-    // Konverter til spænding (mV)
-    float voltage_mV = (adcValue / 4095.0) * 3300.0;
-
-    // Konverter til strøm (mA) - baseret på ACS712-5A sensor
-    // Output er 2.5V ved 0A, 185mV per A
-    float current_mA = (voltage_mV - CURRENT_SENSE_OFFSET) / (CURRENT_SENSE_MV_PER_A / 1000.0);
-
-    // Gem i samples array
-    _currentSamples[_currentSampleIndex] = abs(current_mA);
-    _currentSampleIndex = (_currentSampleIndex + 1) % CURRENT_SAMPLES;
-
-    // Beregn gennemsnit
-    float sum = 0;
-    for (int i = 0; i < CURRENT_SAMPLES; i++) {
-        sum += _currentSamples[i];
-    }
-    _currentMA = sum / CURRENT_SAMPLES;
-
-    #if DEBUG_CURRENT
-    static unsigned long lastDebug = 0;
-    if (millis() - lastDebug >= 5000) {
-        Serial.printf("[SignalGen] Current: %.1f mA (ADC: %d, V: %.1f mV)\n",
-                     _currentMA, adcValue, voltage_mV);
-        lastDebug = millis();
-    }
-    #endif
-}
-
-void SignalGenerator::checkOvercurrent() {
     if (_currentMA > CURRENT_MAX_MA) {
-        Serial.printf("[SignalGen] OVERCURRENT! %.1f mA > %d mA\n",
-                     _currentMA, CURRENT_MAX_MA);
-
         #if OVERCURRENT_SHUTDOWN
+        Serial.printf("[SignalGen] OVERCURRENT! %.0f mA > %d mA - stopping\n", _currentMA, CURRENT_MAX_MA);
         stop();
         _state = SENDER_OVERCURRENT;
-        Serial.println("[SignalGen] Emergency shutdown due to overcurrent!");
+        _overcurrentTime = millis();
         #endif
-    } else if (_currentMA > CURRENT_WARNING_MA) {
-        Serial.printf("[SignalGen] Current warning: %.1f mA\n", _currentMA);
     }
 }

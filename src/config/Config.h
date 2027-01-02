@@ -14,21 +14,19 @@
 // Se PINOUT.md for detaljeret pinout diagram
 
 // Motor Pins (Double BTS7960 43A H-bridge High-power Motor Driver)
-// Venstre motor driver - Grupperet på GPIO 32-35 (tilstødende pins)
+// Venstre motor driver - Grupperet på GPIO 32-34 (tilstødende pins)
 #define MOTOR_LEFT_RPWM     32     // PWM til venstre motor fremad
 #define MOTOR_LEFT_LPWM     33     // PWM til venstre motor baglæns
 #define MOTOR_LEFT_R_EN     25     // Enable for højre side (fremad)
 #define MOTOR_LEFT_L_EN     26     // Enable for venstre side (baglæns)
-#define MOTOR_LEFT_R_IS     34     // Strømsensor højre side (ADC1_CH6, input-only)
-#define MOTOR_LEFT_L_IS     35     // Strømsensor venstre side (ADC1_CH7, input-only)
+#define MOTOR_LEFT_IS       34     // Strømsensor, R_IS (ADC1_CH6, input-only)
 
-// Højre motor driver - Grupperet på GPIO 13-14, 18, 27, 36, 39
+// Højre motor driver - Grupperet på GPIO 13-14, 18, 27, 36
 #define MOTOR_RIGHT_RPWM    27     // PWM til højre motor fremad
 #define MOTOR_RIGHT_LPWM    14     // PWM til højre motor baglæns
 #define MOTOR_RIGHT_R_EN    18     // Enable for højre side (fremad) - FLYTTET FRA GPIO 12
 #define MOTOR_RIGHT_L_EN    13     // Enable for venstre side (baglæns)
-#define MOTOR_RIGHT_R_IS    36     // Strømsensor højre side (ADC1_CH0, input-only, VP)
-#define MOTOR_RIGHT_L_IS    39     // Strømsensor venstre side (ADC1_CH3, input-only, VN)
+#define MOTOR_RIGHT_IS      36     // Strømsensor, R_IS (ADC1_CH0, input-only, VP)
 
 // Ultralyd Sensor Pins (HC-SR04) - Grupperet sammen
 #define SENSOR_LEFT_TRIG    15     // Venstre sensor trigger
@@ -47,17 +45,15 @@
 // Klippermotor Pin (Relay)
 #define CUTTING_RELAY       23     // Relay til klippermotor
 
-// Batteri Monitoring Pin
-// ADVARSEL: GPIO 19 har INGEN ADC på ESP32 - batterimåling er derfor slået fra
-// indtil ledningen flyttes til en ADC1 pin (GPIO 32-39). Se PINOUT.md.
-#define BATTERY_PIN         19     // Skal være en ADC1 pin for at virke
+// Batteri Monitoring Pin (ledningen sad før på GPIO 19, som ikke har ADC)
+#define BATTERY_PIN         39     // ADC1_CH3, input-only, VN
 
-// Perimeter Wire Receiver Pin (LM386 output)
-// Coil (100-150mH) -> LM386 forstærker -> GPIO pin
-// LM386 modul: Bypass C3 for 0-3.3V output (ikke -5V til +5V)
-// ADVARSEL: GPIO 0 er ADC2, som ikke kan læses mens WiFi er aktivt. Modtageren
-// slås derfor fra ved opstart indtil den flyttes til en ADC1 pin (GPIO 32-39).
-#define PERIMETER_SIGNAL_PIN  0    // Skal være en ADC1 pin for at virke
+// Perimeter Wire Receiver Pin (ledningen sad før på GPIO 0, som er ADC2)
+// Coil (100-150mH) -> LM386 forstærker -> spændingsdeler -> GPIO pin
+#define PERIMETER_SIGNAL_PIN  35   // ADC1_CH7, input-only
+
+// GPIO 35 og 39 blev før brugt til L_IS på motordriverne. Sidder ledningerne
+// der stadig, kører robotten som før, blot uden batterimåling og kabel.
 
 // Kun ADC1 (GPIO 32-39) kan bruges til analoge målinger sammen med WiFi
 #define IS_ADC1_PIN(pin)    ((pin) >= 32 && (pin) <= 39)
@@ -114,10 +110,7 @@
 // Strømovervågning (BTS7960)
 #define MOTOR_CURRENT_MAX           43.0   // Maksimal strøm pr. driver (A)
 #define MOTOR_CURRENT_WARNING       35.0   // Advarsel tærskel (A)
-#define MOTOR_CURRENT_SAMPLES       10     // Antal samples til gennemsnit
 #define CURRENT_SENSE_RATIO         0.01   // 10mV/A fra BTS7960
-#define CURRENT_ADC_VREF            3.3    // ADC reference spænding (V)
-#define CURRENT_ADC_MAX             4095.0 // 12-bit ADC
 
 // ============================================================================
 // NAVIGATION KONSTANTER
@@ -190,11 +183,11 @@
 #define MOTOR_BATTERY_MAX_VOLTAGE   21.0   // Fuldt ladet (5S LiPo)
 #define MOTOR_BATTERY_NOMINAL       18.5   // Nominal spænding
 
+#define BATTERY_PRESENT_VOLTAGE     6.0    // Under dette ved opstart er ledningen ikke tilsluttet
+
 // Voltage divider beregning (tilpas efter dit hardware)
 #define BATTERY_R1                  10000.0  // Modstand R1 (ohm)
 #define BATTERY_R2                  2200.0   // Modstand R2 (ohm)
-#define BATTERY_ADC_MAX             4095.0   // 12-bit ADC
-#define BATTERY_ADC_VREF            3.3      // Reference spænding (V)
 
 // ============================================================================
 // WEB SERVER KONSTANTER
@@ -289,20 +282,26 @@
 // PERIMETER WIRE KONSTANTER
 // ============================================================================
 
-// Perimeter sender API (separat ESP32)
-#define PERIMETER_SENDER_IP         "192.168.1.100"  // IP adresse på perimeter sender
+// Perimeter sender API (separat ESP32). IP adresse eller navn på netværket
+#define PERIMETER_SENDER_IP         "perimeter-sender.local"
 #define PERIMETER_SENDER_PORT       80               // HTTP port på sender
 #define PERIMETER_API_TIMEOUT       1000             // API timeout (ms)
 
-// Signal detektion
-#define PERIMETER_SIGNAL_THRESHOLD  50      // Minimum signal for detektion
-#define PERIMETER_WIRE_THRESHOLD    200     // Signal niveau for "på kablet"
-#define PERIMETER_TIMEOUT_MS        1000    // Timeout før "ingen signal"
+// Signal detektion (selve signalet er beskrevet i PerimeterSignal.h)
+#define PERIMETER_MIN_QUALITY       35      // Mindste lighed med signalet (%)
+#define PERIMETER_MIN_AMPLITUDE     1.5     // Mindste signal (ADC trin)
+#define PERIMETER_CONFIRM_COUNT     2       // Ens målinger før siden skifter (15 ms pr. stk.)
+#define PERIMETER_TIMEOUT_MS        1000    // Tid uden signal før det regnes for mistet
+
+// Kalibrering: robotten står inden for kablet med spolen så langt fra det (cm)
+#define PERIMETER_CALIBRATION_DISTANCE 100
+#define PERIMETER_CALIBRATION_QUALITY  50   // Mindste lighed for at godkende (%)
 
 // Adfærd ved perimeter
-#define PERIMETER_BACKUP_DISTANCE   30      // Afstand at bakke ved perimeter (cm)
-#define PERIMETER_TURN_ANGLE        135.0   // Drejningsvinkel ved perimeter (grader)
-#define PERIMETER_SLOWDOWN_DIST     50      // Afstand til at sænke fart (cm)
+#define PERIMETER_BACKUP_DISTANCE   30      // Så langt ind køres der efter kablet er krydset (cm)
+#define PERIMETER_RECOVERY_TIMEOUT  10000   // Stop med fejl hvis robotten ikke er inde igen (ms)
+#define PERIMETER_TURN_OUTSIDE_TIME 8000    // Så længe må spolen svinge ud over kablet i en drejning (ms)
+#define PERIMETER_SIGNAL_WAIT       10000   // Vent så længe på et mistet signal før fejl (ms)
 
 // ============================================================================
 // RETNING KONSTANTER

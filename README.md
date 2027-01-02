@@ -65,11 +65,11 @@ Se [PINOUT.md](PINOUT.md) for komplet pin diagram og forbindelser.
 
 **Venstre Motor (BTS7960):**
 - RPWM: GPIO32, LPWM: GPIO33, R_EN: GPIO25, L_EN: GPIO26
-- R_IS: GPIO34, L_IS: GPIO35
+- R_IS: GPIO34, L_IS: ikke tilsluttet
 
 **Højre Motor (BTS7960):**
 - RPWM: GPIO27, LPWM: GPIO14, R_EN: GPIO18, L_EN: GPIO13
-- R_IS: GPIO36, L_IS: GPIO39
+- R_IS: GPIO36, L_IS: ikke tilsluttet
 
 **Ultralyd Sensorer:**
 - Venstre: TRIG GPIO15, ECHO GPIO2
@@ -81,7 +81,8 @@ Se [PINOUT.md](PINOUT.md) for komplet pin diagram og forbindelser.
 
 **Andet:**
 - Relay: GPIO23
-- Battery ADC: GPIO19 - ⚠️ har ingen ADC, skal flyttes (se PINOUT.md)
+- Battery ADC: GPIO39
+- Perimeter modtager: GPIO35 (se PINOUT.md)
 
 ## 🚀 Installation
 
@@ -422,7 +423,7 @@ Hvis du får "undefined reference" fejl under kompilering:
 ### Batteri Læser Forkert
 
 - Tjek voltage divider (10kΩ + 2.2kΩ)
-- Verificér forbindelse til GPIO19
+- Verificér forbindelse til GPIO39
 - Mål divider output med multimeter (skal være <3.3V)
 - Juster `BATTERY_R1` og `BATTERY_R2` i Config.h hvis nødvendigt
 
@@ -563,7 +564,7 @@ Dette projekt er open source og frit tilgængeligt til ikke-kommerciel brug.
 ### Planlagte Features
 
 - [ ] GPS navigation
-- [ ] Perimeter wire support
+- [x] Perimeter wire support (se perimeterwire_setup/README.md, ikke testet på robotten)
 - [ ] Auto-return til ladestation
 - [ ] Regnfølsomhed
 - [ ] Kamera baseret græs detection

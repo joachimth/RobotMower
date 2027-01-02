@@ -3,160 +3,112 @@
 
 #include <Arduino.h>
 #include "../config/Config.h"
+#include "PerimeterDecoder.h"
 
 /**
- * PerimeterReceiver - Modtager perimeter wire signal
+ * PerimeterReceiver - Ved hvilken side af kablet robotten er på
  *
- * Bruger en coil (100-150 mH) og LM386 forstærker til at
- * detektere og afkode perimeterkabel signalet.
+ * Får målinger fra spolen (100-150 mH + LM386 forstærker) fra AnalogSampler,
+ * der kører i sin egen task. Tilstanden er derfor altid frisk, også mens
+ * loop() venter på noget andet.
  *
- * Funktioner:
- * - Detekterer om robotten er inden for eller uden for perimeteren
- * - Måler signalstyrke for afstandsestimering
- * - Detekterer signalretning (til venstre/højre for kablet)
+ * Hvilket fortegn der betyder "inde" afhænger af hvordan spole og kabel er
+ * vendt. Det lærer robotten ved kalibrering, og indtil da bruges kablet ikke.
  */
 
-// Perimeter tilstande
 enum PerimeterState {
-    PERIMETER_INSIDE,       // Inden for perimeteren
-    PERIMETER_OUTSIDE,      // Uden for perimeteren
-    PERIMETER_ON_WIRE,      // På selve kablet
-    PERIMETER_NO_SIGNAL,    // Intet signal (sender slukket eller for langt væk)
-    PERIMETER_ERROR         // Fejl
+    PERIMETER_INSIDE,       // Inden for kablet
+    PERIMETER_OUTSIDE,      // Uden for kablet
+    PERIMETER_NO_SIGNAL     // Sender slukket, kabel brudt eller for langt væk
 };
 
-// Signal retning
-enum PerimeterDirection {
-    PERIMETER_LEFT,         // Kabel er til venstre
-    PERIMETER_RIGHT,        // Kabel er til højre
-    PERIMETER_CENTER,       // På kablet
-    PERIMETER_UNKNOWN       // Ukendt retning
+enum PerimeterCalibration {
+    PERIMETER_CAL_NONE,
+    PERIMETER_CAL_RUNNING,
+    PERIMETER_CAL_OK,
+    PERIMETER_CAL_FAILED
 };
 
 class PerimeterReceiver {
 public:
     PerimeterReceiver();
 
-    /**
-     * Initialiserer modtageren
-     * @return true hvis initialisering lykkedes
-     */
-    bool begin();
+    /** Indlæs kalibrering fra flash */
+    void begin();
 
-    /**
-     * false hvis modtageren er slået fra (f.eks. forkert pin)
-     */
-    bool isEnabled() const { return _initialized; }
+    /** Nye målinger fra spolen (kaldes fra AnalogSampler's task) */
+    void addSamples(const int16_t* samples, int count, float sampleRate);
 
-    /**
-     * Opdaterer signal læsninger (skal kaldes ofte i loop)
-     */
+    /** Målinger er gået tabt, så de gamle passer ikke med de næste */
+    void samplesLost();
+
+    /** Gemmer en færdig kalibrering (kaldes fra loop) */
     void update();
 
-    /**
-     * Henter nuværende perimeter tilstand
-     */
-    PerimeterState getState() const { return _state; }
-
-    /**
-     * Henter tilstand som tekst
-     */
+    PerimeterState getState() const;
     String getStateString() const;
+    bool hasSignal() const { return getState() != PERIMETER_NO_SIGNAL; }
+    bool isInside() const { return getState() == PERIMETER_INSIDE; }
+    bool isOutside() const { return getState() == PERIMETER_OUTSIDE; }
+
+    /** Hvor sikkert signalet genkendes (0-100%) */
+    int getSignalStrength() const { return _quality; }
+
+    /** Signalets størrelse i ADC trin */
+    int getSignalMagnitude() const { return (int)_amplitude; }
+
+    /** Anslået afstand til kablet (cm), 999 hvis ukendt */
+    int getDistanceToCable() const;
+
+    /** Har modtageren fået målinger for nylig? */
+    bool isReceiving() const;
 
     /**
-     * Tjekker om robotten er inden for perimeteren
+     * Start kalibrering. Robotten skal stå INDEN FOR kablet, med spolen
+     * PERIMETER_CALIBRATION_DISTANCE fra det. Tager ca. 2 sekunder.
      */
-    bool isInside() const { return _state == PERIMETER_INSIDE; }
+    bool startCalibration();
+    PerimeterCalibration getCalibrationStatus() const { return _calibration; }
+    String getCalibrationString() const;
+    bool isCalibrated() const { return _calibrated; }
 
     /**
-     * Tjekker om robotten er uden for perimeteren
+     * Skal robotten holde sig inden for kablet? Slås til af kalibreringen.
+     * @return false hvis der ikke er kalibreret endnu
      */
-    bool isOutside() const { return _state == PERIMETER_OUTSIDE; }
-
-    /**
-     * Tjekker om der er signal
-     */
-    bool hasSignal() const { return _state != PERIMETER_NO_SIGNAL && _state != PERIMETER_ERROR; }
-
-    /**
-     * Henter signal styrke (0-100%)
-     */
-    int getSignalStrength() const { return _signalStrength; }
-
-    /**
-     * Henter rå signal magnitude
-     */
-    int getSignalMagnitude() const { return _signalMagnitude; }
-
-    /**
-     * Henter signal retning relativt til robotten
-     */
-    PerimeterDirection getDirection() const { return _direction; }
-
-    /**
-     * Henter retning som tekst
-     */
-    String getDirectionString() const;
-
-    /**
-     * Henter estimeret afstand til kabel (cm)
-     * Bemærk: Dette er et groft estimat baseret på signalstyrke
-     */
-    int getDistanceToCable() const { return _distanceToCable; }
-
-    /**
-     * Kalibrerer modtageren (skal udføres på kablet)
-     */
-    void calibrate();
-
-    /**
-     * Nulstiller modtageren
-     */
-    void reset();
-
-    /**
-     * Henter debug information
-     */
-    String getDebugInfo() const;
+    bool setGuardEnabled(bool enabled);
+    bool isGuardEnabled() const { return _calibrated && _guardEnabled; }
 
 private:
-    bool _initialized;
-    PerimeterState _state;
-    PerimeterDirection _direction;
+    static const int CALIBRATION_RESULTS = 130;     // 15,4 ms pr. resultat
 
-    // Signal data
-    int _signalStrength;        // 0-100%
-    int _signalMagnitude;       // Rå magnitude
-    int _smoothedMagnitude;     // Glattet magnitude
-    int _distanceToCable;       // Estimeret afstand i cm
+    PerimeterDecoder _decoder;
 
-    // Kalibrering
-    int _calibrationValue;      // Kalibreret max signal
-    bool _calibrated;
+    // Skrives af samplerens task
+    volatile PerimeterState _side;
+    volatile unsigned long _lastSignalTime;
+    volatile unsigned long _lastSampleTime;
+    volatile bool _hasSamples;
+    volatile int _quality;
+    volatile float _amplitude;
+    int _newSideCount;
 
-    // Signal behandling
-    static const int SAMPLE_COUNT = 128;
-    int _samples[SAMPLE_COUNT];
-    int _sampleIndex;
-    unsigned long _lastSampleTime;
+    // Kalibrering (gemmes i flash)
+    volatile bool _calibrated;
+    volatile bool _guardEnabled;
+    volatile int _polarity;             // Fortegnet for "inde"
+    volatile int _template;
+    volatile float _referenceAmplitude; // Størrelse ved kalibreringsafstanden
 
-    // Timing
-    unsigned long _lastUpdate;
-    unsigned long _lastSignalTime;
+    volatile PerimeterCalibration _calibration;
+    volatile bool _savePending;
+    unsigned long _calibrationStart;
+    int _calibrationCount;
+    float _correlationSum[PerimeterDecoder::TEMPLATE_COUNT];
+    float _amplitudeSum[PerimeterDecoder::TEMPLATE_COUNT];
 
-    // Konfiguration
-    static const int SIGNAL_TIMEOUT_MS = 1000;      // Timeout for signal tab
-    static const int MIN_SIGNAL_THRESHOLD = 50;     // Minimum signal for detektion
-    static const int WIRE_THRESHOLD = 200;          // Tærskel for "på kablet"
-    static const int SAMPLE_INTERVAL_US = 52;       // Sample interval (19.2 kHz)
-
-    // Private metoder
-    void sampleSignal();
-    void processSignal();
-    void detectState();
-    void detectDirection();
-    int calculateMagnitude();
-    void updateSmoothedMagnitude();
+    void handleResult(const PerimeterDecoder::Result& result);
+    void addCalibrationResult();
 };
 
 #endif // PERIMETER_RECEIVER_H

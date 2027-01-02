@@ -50,9 +50,12 @@
 // #include "hardware/Display.h"
 #include "hardware/CuttingMechanism.h"
 #include "hardware/Battery.h"
+#include "hardware/AnalogSampler.h"
 #if ENABLE_PERIMETER
 #include "hardware/PerimeterReceiver.h"
 #include "system/PerimeterClient.h"
+#include "navigation/PerimeterFollower.h"
+#include "navigation/PerimeterGuard.h"
 #endif
 
 // Navigation
@@ -94,6 +97,8 @@ Battery battery;
 #if ENABLE_PERIMETER
 PerimeterReceiver perimeterReceiver;
 PerimeterClient perimeterClient;
+PerimeterGuard perimeterGuard;
+PerimeterFollower perimeterFollower;
 #endif
 
 // Navigation
@@ -118,7 +123,7 @@ Timer statusUpdateTimer(STATUS_UPDATE_INTERVAL, true);
 Timer websocketUpdateTimer(WEBSOCKET_UPDATE_INTERVAL, true);
 Timer currentUpdateTimer(100, true); // Strømovervågning hver 100ms
 #if ENABLE_PERIMETER
-Timer perimeterUpdateTimer(50, true);  // Perimeter opdatering 20Hz
+Timer perimeterUpdateTimer(50, true);  // Gem kalibrering og log status
 Timer perimeterSenderTimer(5000, true); // Sender status check hver 5 sek
 #endif
 
@@ -182,16 +187,12 @@ void updateWebStatus();
 void updateMotorCurrent();
 void checkMowingTime();
 void checkSafetyConditions();
-bool waitInState(unsigned long durationMs);
-bool backUp(int distanceCm);
 bool requestManualDrive(int speed);
 #if ENABLE_PERIMETER
 void updatePerimeter();
+bool runPerimeterGuard();
 void handlePerimeterBoundary();
 void handleReturningState();
-void handleSearchingSignalState();
-void followPerimeterWire();
-void searchForPerimeterSignal();
 #endif
 
 // ============================================================================
@@ -293,8 +294,12 @@ void loop() {
     }
 
     if (perimeterSenderTimer.isExpired()) {
-        // HTTP kaldet blokerer loop(), så spørg kun når robotten holder stille
-        if (!stateManager.isActive() && !motors.isMoving()) {
+        // HTTP kaldet blokerer loop(), så spørg kun når robotten holder stille,
+        // og sjældnere når senderen ikke svarer
+        static unsigned long lastAttempt = 0;
+        bool due = perimeterClient.isConnected() || lastAttempt == 0 || millis() - lastAttempt >= 30000;
+        if (due && !stateManager.isActive() && !motors.isMoving()) {
+            lastAttempt = millis();
             perimeterClient.updateStatus();
         }
         perimeterSenderTimer.reset();
@@ -386,25 +391,22 @@ void initializeHardware() {
     // }
     // #endif
 
+    // Perimeterkabel. Startes før batteriet: herefter går alle analoge
+    // målinger gennem analogSampler
+    #if ENABLE_PERIMETER
+    perimeterReceiver.begin();
+    if (!analogSampler.begin(&perimeterReceiver)) {
+        Logger::warning("Perimeter wire disabled - continuing without");
+    }
+    perimeterClient.begin();
+    #endif
+
     // Battery
     if (!battery.begin()) {
         Logger::error("Failed to initialize Battery monitor");
         stateManager.handleError("Battery monitor initialization failed");
         return;
     }
-
-    // Perimeter Wire Receiver
-    #if ENABLE_PERIMETER
-    Logger::info("Initializing perimeter wire receiver...");
-    if (!perimeterReceiver.begin()) {
-        Logger::warning("Failed to initialize Perimeter Receiver - continuing without");
-    }
-
-    Logger::info("Initializing perimeter wire client...");
-    if (!perimeterClient.begin()) {
-        Logger::warning("Failed to initialize Perimeter Client");
-    }
-    #endif
 
     Logger::info("Hardware initialized successfully");
 }
@@ -432,6 +434,11 @@ void initializeNavigation() {
 
     navigator.begin(&motors, &imu, &movement, &sensors, &obstacleAvoid, &odometry,
                     &pathPlanner, &coverageMap);
+
+    #if ENABLE_PERIMETER
+    perimeterGuard.begin(&motors, &movement, &imu);
+    perimeterFollower.begin(&motors);
+    #endif
 
     Logger::info("Navigation initialized successfully");
 }
@@ -524,6 +531,13 @@ void runStateMachine() {
         return; // Håndteres i næste gennemløb
     }
 
+    // Kabelvagten kommer før alt andet og styrer selv motorerne imens
+    #if ENABLE_PERIMETER
+    if (!runPerimeterGuard()) {
+        return;
+    }
+    #endif
+
     stateJustEntered = (changeCount != handledChangeCount);
     handledChangeCount = changeCount;
 
@@ -556,10 +570,6 @@ void runStateMachine() {
         case STATE_RETURNING:
             handleReturningState();
             break;
-
-        case STATE_SEARCHING_SIGNAL:
-            handleSearchingSignalState();
-            break;
         #endif
 
         case STATE_ERROR:
@@ -571,43 +581,6 @@ void runStateMachine() {
     }
 
     lastHandledState = currentState;
-}
-
-/**
- * Vent mens motorerne kører, uden at miste retningen (IMU opdateres løbende).
- * @return false hvis state blev skiftet undervejs, f.eks. af Stop knappen.
- *         Motorerne er da stoppet, og kalderen skal returnere uden at skifte state.
- */
-bool waitInState(unsigned long durationMs) {
-    RobotState startState = stateManager.getState();
-    unsigned long startTime = millis();
-
-    while (millis() - startTime < durationMs) {
-        feedLoopWDT();
-        if (imuUpdateTimer.isExpired()) {
-            updateIMU();
-            imuUpdateTimer.reset();
-        }
-        if (stateManager.getState() != startState) {
-            movement.stop();
-            return false;
-        }
-        delay(2);
-    }
-
-    return stateManager.getState() == startState;
-}
-
-/**
- * Bak en cirka-afstand. Returnerer false hvis bevægelsen blev afbrudt.
- */
-bool backUp(int distanceCm) {
-    const float BACKUP_SPEED_CM_PER_SEC = 15.0; // Anslået ved MOTOR_BACKUP_SPEED
-
-    motors.backward(MOTOR_BACKUP_SPEED);
-    bool completed = waitInState((unsigned long)(distanceCm / BACKUP_SPEED_CM_PER_SEC * 1000));
-    movement.stop();
-    return completed;
 }
 
 void handleIdleState() {
@@ -867,17 +840,6 @@ void handleMowingState() {
         }
     }
 
-    // Tjek for perimeter grænse
-    #if ENABLE_PERIMETER
-    if (perimeterReceiver.hasSignal()) {
-        if (perimeterReceiver.isOutside() || perimeterReceiver.getState() == PERIMETER_ON_WIRE) {
-            Logger::info("Perimeter boundary detected!");
-            handlePerimeterBoundary();
-            return;
-        }
-    }
-    #endif
-
     // Start kniven, og lad den nå op i fart før der køres
     obstacleAvoid.update(&sensors);
     if (!cuttingMech.isSafetyLocked() && !obstacleAvoid.hasObstacle()) {
@@ -1052,8 +1014,8 @@ void updateBattery() {
     } else if (battery.isLow() && stateManager.isActive()) {
         #if ENABLE_PERIMETER
         if (perimeterReceiver.hasSignal()) {
-            Logger::warning("Low battery - returning to base");
-            if (state != STATE_SEARCHING_SIGNAL) {
+            if (state != STATE_RETURNING) {
+                Logger::warning("Low battery - returning to base");
                 stateManager.transition(state, STATE_RETURNING);
             }
             return;
@@ -1112,16 +1074,6 @@ void checkSafetyConditions() {
         motors.stop();
         Logger::warning("Critical obstacle - stopped");
     }
-
-    // 3. Perimeter grænse
-    #if ENABLE_PERIMETER
-    if (perimeterReceiver.hasSignal() && stateManager.isActive()) {
-        if (perimeterReceiver.isOutside()) {
-            motors.stop();
-            Logger::warning("Outside perimeter - stopped!");
-        }
-    }
-    #endif
 }
 
 // ============================================================================
@@ -1130,87 +1082,82 @@ void checkSafetyConditions() {
 
 #if ENABLE_PERIMETER
 void updatePerimeter() {
-    // Opdater perimeter modtager
     perimeterReceiver.update();
 
     // Debug log
     #if DEBUG_MODE
     static unsigned long lastDebug = 0;
-    if (millis() - lastDebug >= 2000) {
-        if (perimeterReceiver.hasSignal()) {
-            Serial.printf("[Perimeter] %s | Strength: %d%% | Dir: %s | Dist: %dcm\n",
-                         perimeterReceiver.getStateString().c_str(),
-                         perimeterReceiver.getSignalStrength(),
-                         perimeterReceiver.getDirectionString().c_str(),
-                         perimeterReceiver.getDistanceToCable());
-        } else {
-            Serial.println("[Perimeter] No signal");
-        }
+    if (perimeterReceiver.isCalibrated() && millis() - lastDebug >= 2000) {
+        Serial.printf("[Perimeter] %s | Quality: %d%% | Magnitude: %d | Dist: %dcm\n",
+                     perimeterReceiver.getStateString().c_str(),
+                     perimeterReceiver.getSignalStrength(),
+                     perimeterReceiver.getSignalMagnitude(),
+                     perimeterReceiver.getDistanceToCable());
         lastDebug = millis();
     }
     #endif
 }
 
+/**
+ * Hold robotten inden for kablet, uanset hvad den er i gang med.
+ * @return false hvis vagten styrer motorerne, og tilstanden ikke må håndteres
+ */
+bool runPerimeterGuard() {
+    static bool wasActive = false;
+
+    bool active = stateManager.isActive() && perimeterReceiver.isGuardEnabled();
+    if (!active) {
+        wasActive = false;
+        return true;
+    }
+    if (!wasActive) {
+        perimeterGuard.reset();
+        wasActive = true;
+    }
+
+    PerimeterState perimeter = perimeterReceiver.getState();
+    RobotState state = stateManager.getState();
+
+    // Når kablet følges, krydses det hele tiden med vilje
+    if (state == STATE_RETURNING && perimeter == PERIMETER_OUTSIDE) {
+        perimeter = PERIMETER_INSIDE;
+    }
+
+    obstacleAvoid.update(&sensors);
+    switch (perimeterGuard.update(perimeter, obstacleAvoid.isCriticalObstacle())) {
+        case GUARD_PASS:
+            return true;
+
+        case GUARD_HOLD:
+            cuttingMech.stop();
+            return false;
+
+        case GUARD_RECOVERED:
+            if (state == STATE_MOWING) {
+                handlePerimeterBoundary();
+            } else {
+                navigator.boundaryHit(); // Der kan ikke køres længere den vej
+            }
+            return false;
+
+        case GUARD_FAILED:
+            cuttingMech.stop();
+            // Er robotten lige blevet stoppet af brugeren, er det ikke en fejl
+            if (stateManager.isActive()) {
+                stateManager.handleError(perimeterGuard.getFailure());
+            }
+            return false;
+    }
+    return true;
+}
+
+// Kablet er nået under klipning, og robotten er kørt ind igen: skift række
 void handlePerimeterBoundary() {
-    // Stop klippermotor
-    cuttingMech.stop();
-
-    // Bak væk fra grænsen
-    Logger::info("Backing up from perimeter...");
-    if (!backUp(PERIMETER_BACKUP_DISTANCE)) {
-        return; // Afbrudt
+    pathPlanner.perimeterReached();
+    if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
+        pathPlanner.startTurn();
     }
-
-    // Tjek om vi er i et aktivt klipningsmønster
-    if (stateManager.getState() == STATE_MOWING && !pathPlanner.isPatternComplete()) {
-        // Mønster er aktivt - brug PathPlanner til intelligent drejning
-        pathPlanner.perimeterReached();
-
-        // Hent drejningsretning fra PathPlanner
-        Direction turnDir = pathPlanner.getTurnDirection();
-        Logger::info("Pattern-aware turn: " + String(turnDir == RIGHT ? "RIGHT" : "LEFT"));
-
-        // Start drejning via state machine
-        if (stateManager.transition(STATE_MOWING, STATE_TURNING)) {
-            pathPlanner.startTurn();
-        }
-
-        // Clear perimeter trigger efter vi har håndteret det
-        pathPlanner.clearPerimeterTrigger();
-        return;
-    }
-
-    // Ikke i mønster - brug standard drejning baseret på kabel-retning
-    PerimeterDirection dir = perimeterReceiver.getDirection();
-    if (dir == PERIMETER_LEFT) {
-        Logger::info("Perimeter on left - turning right");
-        movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-    } else if (dir == PERIMETER_RIGHT) {
-        Logger::info("Perimeter on right - turning left");
-        movement.turnInPlace(LEFT, MOTOR_TURN_SPEED);
-    } else {
-        // Ukendt retning - drej tilfældigt
-        Logger::info("Perimeter direction unknown - turning right");
-        movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-    }
-
-    // Drej i ca. 135 grader
-    if (!waitInState(1500)) {
-        return; // Afbrudt
-    }
-    movement.stop();
-
-    // Vent til vi er sikkert inden for perimeteren
-    unsigned long startTime = millis();
-    while (millis() - startTime < 2000) {
-        perimeterReceiver.update();
-        if (perimeterReceiver.isInside()) {
-            break;
-        }
-        if (!waitInState(50)) {
-            return; // Afbrudt
-        }
-    }
+    pathPlanner.clearPerimeterTrigger();
 }
 
 // ============================================================================
@@ -1221,145 +1168,30 @@ void handleReturningState() {
     if (stateJustEntered) {
         Logger::info("Starting return to base sequence");
         cuttingMech.stop();
+        movement.stop();
+        perimeterFollower.reset();
     }
 
-    // Opdater perimeter ved hver iteration
-    perimeterReceiver.update();
-
-    // Tjek om vi har mistet signalet
     if (!perimeterReceiver.hasSignal()) {
-        Logger::warning("Lost perimeter signal during return!");
-        stateManager.searchForSignal();
+        // Er kabelvagten slået fra, er der ikke andre til at stoppe robotten
+        stateManager.handleError("Intet signal fra kablet");
         return;
     }
 
-    // Følg perimeter wire
-    followPerimeterWire();
+    // Kablet kan ikke følges gennem en forhindring
+    obstacleAvoid.update(&sensors);
+    if (obstacleAvoid.hasObstacle()) {
+        motors.stop();
+        return;
+    }
+
+    if (!perimeterFollower.update(perimeterReceiver.isOutside())) {
+        stateManager.handleError("Kan ikke finde kablet");
+    }
 
     // TODO: Tjek om vi er nået frem til ladestationen
     // Dette kræver en sensor eller et stærkere signal ved stationen
     // For nu kører vi bare indtil brugeren stopper
-}
-
-void followPerimeterWire() {
-    // Følg kablet ved at holde det på venstre side
-    // Kør fremad og juster retning baseret på signalstyrke
-
-    PerimeterState state = perimeterReceiver.getState();
-    int signalStrength = perimeterReceiver.getSignalStrength();
-
-    // Målsætning: Hold kablet til venstre, kør langs det
-    const int TARGET_STRENGTH = 30;  // Ca. 30cm fra kablet
-    const int TOLERANCE = 10;
-
-    if (state == PERIMETER_OUTSIDE) {
-        // Vi er udenfor - drej til venstre for at komme ind igen
-        movement.turnInPlace(LEFT, MOTOR_SLOW_SPEED);
-        waitInState(200);
-    } else if (state == PERIMETER_ON_WIRE) {
-        // Vi er på kablet - drej lidt til højre
-        movement.turnInPlace(RIGHT, MOTOR_SLOW_SPEED);
-        waitInState(100);
-    } else if (state == PERIMETER_INSIDE) {
-        // Vi er inden for - juster baseret på signalstyrke
-        if (signalStrength > TARGET_STRENGTH + TOLERANCE) {
-            // For tæt på kablet - drej lidt væk (højre)
-            motors.setSpeed(MOTOR_SLOW_SPEED, MOTOR_SLOW_SPEED - 30);
-        } else if (signalStrength < TARGET_STRENGTH - TOLERANCE) {
-            // For langt fra kablet - drej mod det (venstre)
-            motors.setSpeed(MOTOR_SLOW_SPEED - 30, MOTOR_SLOW_SPEED);
-        } else {
-            // God afstand - kør lige frem
-            motors.setSpeed(MOTOR_SLOW_SPEED, MOTOR_SLOW_SPEED);
-        }
-    } else {
-        // Intet signal - stop og søg
-        motors.stop();
-        Logger::warning("No signal in followPerimeterWire");
-    }
-}
-
-// ============================================================================
-// SIGNAL SEARCH - Søger efter mistet perimeter signal
-// ============================================================================
-
-void handleSearchingSignalState() {
-    if (stateJustEntered) {
-        Logger::info("Starting perimeter signal search");
-        cuttingMech.stop();
-    }
-
-    // Opdater perimeter
-    perimeterReceiver.update();
-
-    // Tjek om vi har fundet signalet
-    if (perimeterReceiver.hasSignal()) {
-        Logger::info("Perimeter signal found!");
-
-        // Gå tilbage til forrige state eller idle
-        RobotState prevState = stateManager.getPreviousState();
-        if (prevState == STATE_RETURNING) {
-            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_RETURNING);
-        } else if (prevState == STATE_MOWING) {
-            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_MOWING);
-        } else {
-            stateManager.transition(STATE_SEARCHING_SIGNAL, STATE_IDLE);
-        }
-        return;
-    }
-
-    // Udfør søgemønster
-    searchForPerimeterSignal();
-
-    // Timeout efter 2 minutter
-    if (stateManager.getState() == STATE_SEARCHING_SIGNAL && stateManager.getTimeInState() > 120000) {
-        Logger::error("Signal search timeout - could not find perimeter!");
-        stateManager.handleError("Perimeter signal lost");
-    }
-}
-
-void searchForPerimeterSignal() {
-    // Spiral søgemønster
-    // Kør i stadigt større cirkler indtil signal findes
-
-    static int searchStep = 0;
-    static unsigned long stepStartTime = 0;
-
-    if (stateJustEntered) {
-        searchStep = 0;
-    }
-
-    unsigned long now = millis();
-
-    // Hver søge-iteration
-    if (now - stepStartTime > 500) {
-        stepStartTime = now;
-        searchStep++;
-
-        // Spiral ud: kør lidt fremad, drej lidt
-        int forwardTime = 200 + (searchStep * 10);  // Længere og længere strækninger
-        int turnTime = 300;
-
-        // Kør fremad
-        movement.holdCurrentHeading();
-        movement.driveStraight(MOTOR_SLOW_SPEED);
-        if (!waitInState(min(forwardTime, 2000))) {
-            return; // Afbrudt
-        }
-
-        // Drej til højre (med uret spiral)
-        movement.turnInPlace(RIGHT, MOTOR_TURN_SPEED);
-        if (!waitInState(turnTime)) {
-            return; // Afbrudt
-        }
-
-        movement.stop();
-
-        // Log progress
-        if (searchStep % 10 == 0) {
-            Serial.printf("[Search] Step %d - still searching...\n", searchStep);
-        }
-    }
 }
 #endif
 

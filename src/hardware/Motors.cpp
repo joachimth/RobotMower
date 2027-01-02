@@ -1,4 +1,5 @@
 #include "Motors.h"
+#include "AnalogSampler.h"
 
 Motors::Motors() {
     currentLeftSpeed = 0;
@@ -15,16 +16,14 @@ bool Motors::begin() {
     pinMode(MOTOR_LEFT_LPWM, OUTPUT);
     pinMode(MOTOR_LEFT_R_EN, OUTPUT);
     pinMode(MOTOR_LEFT_L_EN, OUTPUT);
-    pinMode(MOTOR_LEFT_R_IS, INPUT);
-    pinMode(MOTOR_LEFT_L_IS, INPUT);
+    pinMode(MOTOR_LEFT_IS, INPUT);
 
     // Konfigurer højre motor pins
     pinMode(MOTOR_RIGHT_RPWM, OUTPUT);
     pinMode(MOTOR_RIGHT_LPWM, OUTPUT);
     pinMode(MOTOR_RIGHT_R_EN, OUTPUT);
     pinMode(MOTOR_RIGHT_L_EN, OUTPUT);
-    pinMode(MOTOR_RIGHT_R_IS, INPUT);
-    pinMode(MOTOR_RIGHT_L_IS, INPUT);
+    pinMode(MOTOR_RIGHT_IS, INPUT);
 
     // Enable begge sider af BTS7960 drivere
     digitalWrite(MOTOR_LEFT_R_EN, HIGH);
@@ -38,10 +37,6 @@ bool Motors::begin() {
     ledcAttach(MOTOR_LEFT_LPWM, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
     ledcAttach(MOTOR_RIGHT_RPWM, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
     ledcAttach(MOTOR_RIGHT_LPWM, MOTOR_PWM_FREQUENCY, MOTOR_PWM_RESOLUTION);
-
-    // Konfigurer ADC for strømsensorer
-    analogReadResolution(12); // 12-bit ADC
-    analogSetAttenuation(ADC_11db); // 0-3.3V range
 
     // Initialiser motorer til stop
     stop();
@@ -190,19 +185,9 @@ void Motors::updateCurrentReadings() {
     }
     lastCurrentUpdate = currentTime;
 
-    // Læs strøm fra begge motorer
-    // Vælg den højeste værdi fra R_IS eller L_IS afhængig af retning
-    if (currentLeftSpeed >= 0) {
-        leftMotorCurrent = readCurrent(MOTOR_LEFT_R_IS);
-    } else {
-        leftMotorCurrent = readCurrent(MOTOR_LEFT_L_IS);
-    }
-
-    if (currentRightSpeed >= 0) {
-        rightMotorCurrent = readCurrent(MOTOR_RIGHT_R_IS);
-    } else {
-        rightMotorCurrent = readCurrent(MOTOR_RIGHT_L_IS);
-    }
+    // R_IS måler fremad. Baglæns måles kun hvis L_IS er samlet med R_IS.
+    leftMotorCurrent = readCurrent(MOTOR_LEFT_IS);
+    rightMotorCurrent = readCurrent(MOTOR_RIGHT_IS);
 
     #if DEBUG_MOTORS
     static int currentLogCounter = 0;
@@ -260,20 +245,6 @@ int Motors::constrainSpeed(int speed) {
 }
 
 float Motors::readCurrent(int pin) {
-    // Læs ADC værdi med gennemsnit af flere samples
-    float sum = 0;
-    for (int i = 0; i < MOTOR_CURRENT_SAMPLES; i++) {
-        sum += analogRead(pin);
-        delayMicroseconds(100);
-    }
-    float avgADC = sum / MOTOR_CURRENT_SAMPLES;
-
-    // Konverter ADC værdi til spænding
-    float voltage = (avgADC / CURRENT_ADC_MAX) * CURRENT_ADC_VREF;
-
-    // Konverter spænding til strøm
     // BTS7960 current sense: 10mV/A (0.01V/A)
-    float current = voltage / CURRENT_SENSE_RATIO;
-
-    return current;
+    return analogSampler.readMilliVolts(pin) / 1000.0 / CURRENT_SENSE_RATIO;
 }

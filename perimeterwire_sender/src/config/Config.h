@@ -12,9 +12,9 @@
 // ============================================================================
 
 // Motor Driver Pins (MC33926 eller L298N)
-// PWM output til H-bridge for at generere AC signal på kablet
-#define DRIVER_PWM_A        25     // PWM kanal A (IN1)
-#define DRIVER_PWM_B        26     // PWM kanal B (IN2)
+// Skiftes direkte mellem de to retninger. Strømmen justeres på DC/DC converteren.
+#define DRIVER_PIN_A        25     // IN1 (skal være under GPIO 32)
+#define DRIVER_PIN_B        26     // IN2 (skal være under GPIO 32)
 #define DRIVER_ENABLE       27     // Enable pin (EN)
 
 // Strømmåling
@@ -23,26 +23,8 @@
 // Status LED
 #define STATUS_LED_PIN      2      // Indbygget LED på de fleste ESP32 boards
 
-// ============================================================================
-// SIGNAL KONSTANTER
-// ============================================================================
-// Perimeter signal baseret på Ardumower standard
-// Signalet er en pseudo-random sekvens ved 3.2 kHz carrier
-
-// Carrier frekvenser
-#define SIGNAL_CARRIER_FREQ     3200    // Basis carrier frekvens (Hz)
-#define SIGNAL_HIGH_FREQ        4808    // Høj puls frekvens (Hz)
-#define SIGNAL_LOW_FREQ         2404    // Lav puls frekvens (Hz)
-
-// Signal timing
-#define SIGNAL_BIT_DURATION_US  208     // Bit varighed i microsekunder (1/4808)
-
-// PWM konfiguration
-#define PWM_FREQUENCY           25000   // PWM frekvens for motor driver (Hz)
-#define PWM_RESOLUTION          8       // PWM opløsning (bits)
-
-// Signal duty cycle (justeres via potentiometer på DC/DC converter)
-#define SIGNAL_DUTY_CYCLE       128     // 50% duty cycle (0-255)
+// Signalet selv ligger i PerimeterSignal.h, som robotten også bruger
+#include "../../../src/config/PerimeterSignal.h"
 
 // ============================================================================
 // STRØM OVERVÅGNING
@@ -50,18 +32,22 @@
 
 #define CURRENT_MAX_MA          1000    // Maksimal strøm (mA) - juster potentiometer!
 #define CURRENT_WARNING_MA      800     // Advarsel tærskel (mA)
-#define CURRENT_SAMPLES         10      // Antal samples til gennemsnit
+#define CURRENT_WIRE_MIN_MA     80      // Under dette er kablet nok brudt (mA)
 
-// ADC kalibrering for strømmåling
-#define CURRENT_SENSE_MV_PER_A  185     // mV per Ampere (ACS712-5A: 185mV/A)
-#define CURRENT_SENSE_OFFSET    2500    // Offset i mV (2.5V for ACS712)
+// En ACS712 genkendes selv ved opstart, fordi den giver ca. 2,5 V uden strøm.
+// Bruges MC33926's FB ben i stedet, sættes CURRENT_SENSE_FB til true.
+#define CURRENT_SENSE_FB        false
+#define CURRENT_FB_MV_PER_A     525     // MC33926
+#define CURRENT_ACS_MV_PER_A    185     // ACS712-5A
+#define CURRENT_ACS_MIN_MV      1800    // Hvilespænding der tyder på en ACS712
+#define CURRENT_ACS_MAX_MV      2900
 
 // ============================================================================
 // TIMING KONSTANTER
 // ============================================================================
 
 #define STATUS_UPDATE_INTERVAL  1000    // Status opdatering (ms)
-#define CURRENT_CHECK_INTERVAL  100     // Strøm check interval (ms)
+#define CURRENT_CHECK_INTERVAL  200     // Strøm check interval (ms)
 #define SIGNAL_HEALTH_INTERVAL  5000    // Signal sundhedstjek (ms)
 
 // ============================================================================
@@ -78,15 +64,15 @@
 #define AP_SSID                 "PerimeterWire-Setup"
 #define AP_PASSWORD             ""      // Åben AP
 #define WIFI_CONNECT_TIMEOUT    10000   // WiFi forbindelsestimeout (ms)
-#define WIFI_RETRY_INTERVAL     30000   // Retry interval (ms)
+#define WIFI_RETRY_INTERVAL     300000  // Prøv WiFi igen fra AP mode (ms)
 
 // ============================================================================
 // SIKKERHED KONSTANTER
 // ============================================================================
 
 #define OVERCURRENT_SHUTDOWN    true    // Sluk ved overstrøm
-#define THERMAL_PROTECTION      true    // Termisk beskyttelse (MC33926)
-#define AUTO_RESTART_DELAY      5000    // Auto genstart efter fejl (ms)
+#define AUTO_RESTART_DELAY      5000    // Auto genstart efter overstrøm (ms)
+#define AUTO_RESTART_MAX        3       // Giv op efter så mange forsøg
 
 // ============================================================================
 // DEBUG KONSTANTER
@@ -94,23 +80,6 @@
 
 #define DEBUG_MODE              true    // Debug mode
 #define SERIAL_BAUD_RATE        115200  // Serial baudrate
-#define DEBUG_SIGNAL            false   // Debug signal generator
-#define DEBUG_CURRENT           true    // Debug strømmåling
-
-// ============================================================================
-// SIGNAL PATTERN
-// ============================================================================
-// Ardumower kompatibel pseudo-random sekvens
-// Dette mønster gentages kontinuerligt
-
-// Signal kode sekvens (24 bits)
-// 1 = høj frekvens puls, 0 = lav frekvens puls
-#define SIGNAL_CODE_LENGTH      24
-static const uint8_t SIGNAL_CODE[SIGNAL_CODE_LENGTH] = {
-    1, 1, 0, 0, 0, 1, 0, 0,   // Byte 1
-    0, 0, 1, 1, 1, 0, 1, 0,   // Byte 2
-    1, 0, 1, 0, 0, 1, 1, 0    // Byte 3
-};
 
 // ============================================================================
 // SENDER TILSTANDE
@@ -118,9 +87,7 @@ static const uint8_t SIGNAL_CODE[SIGNAL_CODE_LENGTH] = {
 
 enum SenderState {
     SENDER_OFF,
-    SENDER_STARTING,
     SENDER_RUNNING,
-    SENDER_ERROR,
     SENDER_OVERCURRENT
 };
 
