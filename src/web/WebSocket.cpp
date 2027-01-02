@@ -1,4 +1,5 @@
 #include "WebSocket.h"
+#include "AccessCode.h"
 #include "../system/StateManager.h"
 #include "../hardware/Motors.h"
 #include "../hardware/CuttingMechanism.h"
@@ -182,6 +183,13 @@ void WebSocketHandler::handleWebSocketMessage(void *arg, uint8_t *data, size_t l
         #if DEBUG_WEBSOCKET
         Logger::debug("WebSocket command: " + command);
         #endif
+
+        // Her kan koden ikke tjekkes, så med en kode kan man kun stoppe robotten
+        bool stopping = command == "stop" || command == "pause" || command == "manualStop" || command == "cuttingStop";
+        if (accessCode.isSet() && !stopping) {
+            Logger::warning("WS: Command needs the access code - use HTTP");
+            return;
+        }
 
         // Håndter automatisk kontrol kommandoer
         if (command == "start" && stateManagerPtr != nullptr) {

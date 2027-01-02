@@ -431,6 +431,15 @@ Passer retningerne ikke, kan robotten ikke holde kursen. Byt da motorens to ledn
 
 ---
 
+### Trin 5.4: Vælg en kode
+
+Gå til Opsætning, Kode, og vælg en kode på mindst 6 tegn. Ellers kan alle på dit WiFi starte robotten.
+Stop virker altid uden kode.
+
+**Glemt kode:** Forbind robotten med USB, åbn Serial Monitor (115200 baud, linjeskift slået til), og skriv `slet kode`.
+
+---
+
 ## 6. Første Test Kørsel
 
 ### Trin 6.1: Pre-Flight Check

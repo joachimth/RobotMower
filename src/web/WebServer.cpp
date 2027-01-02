@@ -1,4 +1,5 @@
 #include "WebServer.h"
+#include "AccessCode.h"
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 
@@ -18,6 +19,20 @@ static void sendFile(AsyncWebServerRequest *request, const char* path, const cha
     }
     AsyncWebServerResponse *response = request->beginResponse(LittleFS, path, type);
     response->addHeader("Cache-Control", "no-cache");
+    request->send(response);
+}
+
+static String cookieOf(AsyncWebServerRequest *request) {
+    return request->hasHeader("Cookie") ? request->header("Cookie") : String("");
+}
+
+static void sendAccessError(AsyncWebServerRequest *request, const char* error) {
+    request->send(401, "application/json", "{\"error\":\"" + String(error) + "\"}");
+}
+
+static void sendAccessCookie(AsyncWebServerRequest *request) {
+    AsyncWebServerResponse *response = request->beginResponse(200, "application/json", "{\"status\":\"ok\"}");
+    response->addHeader("Set-Cookie", accessCode.getCookie());
     request->send(response);
 }
 
@@ -135,6 +150,47 @@ void MowerWebServer::setupRoutes() {
     if (server == nullptr) {
         return;
     }
+
+    // Før alle andre: kald der ændrer noget kræver koden, hvis der er valgt en.
+    // Uden WiFi skal robotten stadig kunne få et nyt netværk.
+    accessCode.begin();
+    server->addMiddleware([this](AsyncWebServerRequest *request, ArMiddlewareNext next) {
+        bool wifiSetup = wifiManager != nullptr && wifiManager->isAPMode() && request->url() == "/wifi/save";
+        if (wifiSetup || accessCode.isAllowed(request->method() != HTTP_GET, request->url(), cookieOf(request))) {
+            next();
+        } else {
+            sendAccessError(request, "Skriv koden først");
+        }
+    });
+
+    // GET /api/access
+    server->on("/api/access", HTTP_GET, [](AsyncWebServerRequest *request) {
+        bool open = !accessCode.isSet() || accessCode.isKnown(cookieOf(request));
+        request->send(200, "application/json", String("{\"codeSet\":") + (accessCode.isSet() ? "true" : "false") +
+                      ",\"allowed\":" + (open ? "true" : "false") + "}");
+    });
+
+    // POST /api/login (code)
+    server->on("/api/login", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const char* error = accessCode.login(request->hasParam("code", true) ? request->getParam("code", true)->value() : String(""));
+        if (error != nullptr) {
+            Logger::warning("Wrong access code");
+            sendAccessError(request, error);
+            return;
+        }
+        sendAccessCookie(request);
+    });
+
+    // POST /api/code (code = den nye). Har man ikke den gamle, er kaldet allerede afvist.
+    server->on("/api/code", HTTP_POST, [](AsyncWebServerRequest *request) {
+        const char* error = accessCode.change(request->hasParam("code", true) ? request->getParam("code", true)->value() : String(""));
+        if (error != nullptr) {
+            request->send(400, "application/json", "{\"error\":\"" + String(error) + "\"}");
+            return;
+        }
+        Logger::info("Access code changed");
+        sendAccessCookie(request);
+    });
 
     // Serve static files from LittleFS
     // Note: Root handler "/" is defined in WiFi Manager section below
