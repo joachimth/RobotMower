@@ -17,13 +17,15 @@ safetyPanel.innerHTML = `
     <div class="status-item"><label>Kofanger, venstre:</label><span id="safetyBumperLeft" class="status-badge">-</span></div>
     <div class="status-item"><label>Kofanger, højre:</label><span id="safetyBumperRight" class="status-badge">-</span></div>
     <div class="status-item"><label>Hjulsensorer:</label><span id="wheelStatus" class="status-badge">-</span></div>
+    <div class="status-item"><label>Motorbatteri:</label><span id="motorBatteryStatus" class="status-badge">-</span></div>
     <p id="safetyMessage" class="hint"></p>
     <h3>Monteret på robotten</h3>
     <p><label><input type="checkbox" data-sensor="stopButton" disabled> Stopknap</label></p>
     <p><label><input type="checkbox" data-sensor="liftSensor" disabled> Løftekontakt</label></p>
     <p><label><input type="checkbox" data-sensor="bumper" disabled> Kofanger</label></p>
     <p><label><input type="checkbox" data-sensor="wheelSensors" disabled> Hjulsensorer</label></p>
-    <p class="hint">Sæt kun hak ved det, der er monteret. Er der hak ved en sikkerhedssensor, der mangler eller er af, kører robotten ikke.</p>`;
+    <p><label><input type="checkbox" data-sensor="motorBattery" disabled> Måler på motorbatteriet</label></p>
+    <p class="hint">Sæt kun hak ved det, der er monteret. Er der hak ved en sikkerhedssensor eller batterimåler, der mangler eller er af, kører robotten ikke.</p>`;
 
 const extraPanels = document.getElementById('extraPanels');
 if (extraPanels) extraPanels.append(safetyPanel);
@@ -43,6 +45,14 @@ function wheelText(wheels) {
     return ['I brug', 'status-ok'];
 }
 
+function motorBatteryText(battery) {
+    if (!battery || !battery.enabled) return ['Ikke monteret', ''];
+    if (battery.voltage === 0) return ['Ingen måling', 'status-error'];
+    const text = `${battery.percentage} % (${battery.voltage.toFixed(1)} V), kniv ${battery.bladeCurrent.toFixed(1)} A`;
+    if (battery.problem) return [text, 'status-error'];
+    return [text, battery.isLow ? 'status-warning' : 'status-ok'];
+}
+
 // Kaldes fra app.js ved hver status
 window.onRobotStatus = data => {
     const { safety, wheels } = data;
@@ -54,7 +64,11 @@ window.onRobotStatus = data => {
     showBadge('safetyBumperRight', CONTACT_TEXT[safety.bumperRight]);
     showBadge('wheelStatus', wheelText(wheels));
 
-    let message = safety.problem || wheels.problem;
+    const battery = data.motorBattery;
+    showBadge('motorBatteryStatus', motorBatteryText(battery));
+
+    let message = safety.problem || (battery && battery.problem) || wheels.problem;
+    if (!message && battery && battery.isLow) message = 'Motorbatteriet skal oplades. Tag det af robotten imens.';
     if (!message && wheels.enabled && !wheels.restartNeeded && !wheels.calibrated) {
         message = 'Følg "Mål farten" under Indstillinger for at måle hjulsensorerne op. ' +
                   'Indtil da anslås positionen som før.';

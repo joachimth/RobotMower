@@ -362,6 +362,11 @@ function startChecks() {
     if (status.safety && status.safety.problem) {
         add('stop-check', status.safety.problem);
     }
+    const motorBattery = status.motorBattery;
+    if (motorBattery && motorBattery.enabled) {
+        add(motorBattery.problem || motorBattery.isLow ? 'stop-check' : 'ok',
+            motorBattery.problem || `Motorbatteriet er på ${motorBattery.percentage}%`);
+    }
     if (battery.available) {
         add(battery.isLow ? 'stop-check' : 'ok', `Batteriet til elektronikken er på ${battery.percentage}%`);
     }

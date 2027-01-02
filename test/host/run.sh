@@ -29,10 +29,13 @@ g++ -std=c++17 -O2 -Wall -Wno-format -Istubs -o "$OUT/perimeter" perimeter.cpp \
     ../../src/system/Settings.cpp ../../src/utils/Math.cpp
 g++ -std=c++17 -O1 -Wall -Wno-format -Istubs -o "$OUT/safety" safety.cpp \
     ../../src/hardware/SafetySensors.cpp ../../src/system/Settings.cpp
+g++ -std=c++17 -O1 -Wall -Wno-format -Istubs -o "$OUT/battery" battery.cpp \
+    ../../src/hardware/MotorBattery.cpp ../../src/system/Settings.cpp
 g++ -std=c++17 -O1 -Wall -Istubs -o "$OUT/access" access.cpp ../../src/web/AccessCode.cpp
 RESULT=0
 "$OUT/access" || RESULT=1
 "$OUT/safety" || RESULT=1
+"$OUT/battery" || RESULT=1
 "$OUT/perimeter" || RESULT=1
 wait $SIM || RESULT=1
 cat "$OUT/sim.log"

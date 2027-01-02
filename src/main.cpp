@@ -53,6 +53,7 @@
 #include "hardware/Battery.h"
 #include "hardware/AnalogSampler.h"
 #include "hardware/SafetySensors.h"
+#include "hardware/MotorBattery.h"
 #include "hardware/WheelSensors.h"
 #if ENABLE_PERIMETER
 #include "hardware/PerimeterReceiver.h"
@@ -99,6 +100,7 @@ IMU imu;
 CuttingMechanism cuttingMech;
 Battery battery;
 SafetySensors safetySensors;
+MotorBattery motorBattery;
 #if ENABLE_PERIMETER
 PerimeterReceiver perimeterReceiver;
 PerimeterClient perimeterClient;
@@ -201,6 +203,7 @@ void updateWebStatus();
 void updateMotorCurrent();
 void checkMowingTime();
 void updateSafety();
+void updateMotorBattery();
 void updateJournal();
 void checkSerialCommands();
 void checkSafetyConditions();
@@ -274,6 +277,7 @@ void setup() {
 
 void loop() {
     updateSafety();
+    updateMotorBattery();
 
     // Update timers
     if (sensorUpdateTimer.isExpired()) {
@@ -408,6 +412,7 @@ void initializeHardware() {
 
     // Stopknap, løft og kofanger sidder på samme I2C bus som IMU'en
     safetySensors.begin();
+    motorBattery.begin();
     wheelSensors.begin();
 
     // Display (deaktiveret for ESP32-WROOM-32U)
@@ -514,7 +519,7 @@ void initializeWeb() {
     // Set hardware references for API
     webAPI.setHardwareReferences(&stateManager, &battery, &sensors, &imu, &motors, &cuttingMech);
 
-    webAPI.setSafetyReference(&safetySensors);
+    webAPI.setSafetyReference(&safetySensors, &motorBattery);
     webAPI.setMowingReferences(&navigator, &pathPlanner, &coverageMap, &odometry);
 
     #if ENABLE_PERIMETER
@@ -685,6 +690,9 @@ const char* requestCuttingStart() {
     }
     if (safetySensors.getProblem() != nullptr) {
         return safetySensors.getProblem();
+    }
+    if (motorBattery.getProblem() != nullptr) {
+        return motorBattery.getProblem();
     }
     if (cuttingMech.isSafetyLocked()) {
         return "Kniven er låst";
@@ -1114,6 +1122,23 @@ void updateSafety() {
     problem = wheelSensors.getProblem();
     if (problem != nullptr && stateManager.isActive()) {
         stateManager.handleError(problem);
+    }
+}
+
+// Et LiPo batteri bliver farligt af at blive kørt fladt: stop i god tid
+void updateMotorBattery() {
+    motorBattery.update();
+
+    const char* problem = motorBattery.getProblem();
+    bool running = stateManager.isActive() || motors.isMoving() || cuttingMech.isRunning();
+    if (problem != nullptr && running && !stateManager.hasError()) {
+        cuttingMech.emergencyStop();
+        motors.emergencyStop();
+        stateManager.handleError(problem);
+    } else if (motorBattery.isLow() && stateManager.isMowing()) {
+        Logger::warning("Motor battery low - pausing");
+        mowingNote = "Motorbatteriet er ved at være fladt. Sæt et opladet i, og tryk Start for at fortsætte";
+        stateManager.pauseMowing();
     }
 }
 

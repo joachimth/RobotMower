@@ -35,6 +35,7 @@ void Settings::load() {
     stopButton = prefs.getBool("stopBtn", stopButton);
     liftSensor = prefs.getBool("lift", liftSensor);
     bumper = prefs.getBool("bumper", bumper);
+    motorBattery = prefs.getBool("motorBatt", motorBattery);
     wheelSensors = prefs.getBool("wheels", wheelSensors);
     cmPerPulse = prefs.getFloat("cmPerPulse", cmPerPulse);
     prefs.end();
@@ -58,6 +59,7 @@ void Settings::save() {
         prefs.putBool("stopBtn", stopButton);
         prefs.putBool("lift", liftSensor);
         prefs.putBool("bumper", bumper);
+        prefs.putBool("motorBatt", motorBattery);
         prefs.putBool("wheels", wheelSensors);
         prefs.putFloat("cmPerPulse", cmPerPulse);
         prefs.end();

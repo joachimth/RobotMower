@@ -236,6 +236,7 @@ Da ESP32-WROOM-32U ikke har indbygget display, kan du tilføje et eksternt displ
 ### Stopknap, løftekontakt, kofanger og hjulsensorer
 Firmwaren understøtter dem. Forbindelser og afprøvning står i [PINOUT.md](PINOUT.md).
 - 1x MCP23017 I2C modul (3.3V, adresse 0x20)
+- 1x INA260 I2C modul til motorbatteriet (36V, 15A, adresse 0x40)
 - 1x låsende stopknap med NC kontakt (IP65)
 - 2x tætnet mikroswitch til løft, der kan tåle relæets strøm
 - 2x tætnet mikroswitch med NC kontakt til kofangeren
