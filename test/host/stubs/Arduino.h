@@ -21,6 +21,8 @@ struct String : std::string {
     String(const std::string& s) : std::string(s) {}
     String(int v) : std::string(std::to_string(v)) {}
     String(float v, int d = 2) : String((double)v, d) {}
+    int indexOf(const char* text) const { size_t at = find(text); return at == npos ? -1 : (int)at; }
+    String substring(size_t from, size_t to) const { return from >= size() ? String() : String(substr(from, to - from)); }
     String(double v, int d = 2) { char b[40]; snprintf(b, sizeof b, "%.*f", d, v); assign(b); }
 };
 inline String operator+(const String& a, const String& b) { return String(static_cast<const std::string&>(a) + static_cast<const std::string&>(b)); }
@@ -35,6 +37,7 @@ inline void delay(unsigned long ms) { simAdvance(ms * 1000); }
 inline void delayMicroseconds(unsigned long us) { simAdvance(us); }
 
 inline void feedLoopWDT() {}
+inline uint32_t esp_random() { static uint32_t value = 1; return value = value * 1664525u + 1013904223u; }
 
 typedef int portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED 0

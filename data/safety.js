@@ -75,6 +75,10 @@ async function requestSensorSettings(options) {
     const message = document.getElementById('safetyMessage');
     try {
         const response = await fetch('/api/settings', options);
+        if (response.status === 401) {
+            message.textContent = 'Skriv koden først.';
+            return false;
+        }
         if (!response.ok) throw new Error(response.status);
         showSensorSettings(await response.json());
         return true;

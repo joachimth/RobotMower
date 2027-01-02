@@ -67,6 +67,9 @@ async function request(url, form, timeout = 4000) {
         throw new Error('Ingen kontakt med robotten');
     }
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+        fetchAccess();
+    }
     if (!response.ok) {
         throw new Error(API_ERRORS[data.error] || data.error || `Robotten svarede ${response.status}`);
     }
@@ -758,6 +761,10 @@ async function saveSettings() {
             body: JSON.stringify(body),
             signal: AbortSignal.timeout(4000)
         });
+        if (response.status === 401) {
+            fetchAccess();
+            throw new Error();
+        }
         if (!response.ok) {
             throw new Error();
         }
@@ -786,6 +793,37 @@ function togglePerimeterGuard() {
 /** Telefonen stiller robottens ur, så historikken får datoer */
 function sendClock() {
     request('/api/time', { epoch: Math.floor(Date.now() / 1000) }).catch(() => {});
+}
+
+// ============================================================================
+// KODE
+// ============================================================================
+
+async function fetchAccess() {
+    let access;
+    try {
+        access = await request('/api/access');
+    } catch (e) {
+        setTimeout(fetchAccess, 3000);
+        return;
+    }
+    const wasHidden = $('loginCard').classList.contains('hidden');
+    $('loginCard').classList.toggle('hidden', access.allowed);
+    $('codePanel').classList.toggle('hidden', !access.allowed);
+    $('codeStatus').textContent = access.codeSet ? 'Robotten har en kode. Skifter du den, skal alle andre telefoner skrive den nye.' :
+        'Der er ingen kode. Alle på dit WiFi kan starte robotten og låse kniven op.';
+    if (!access.allowed && wasHidden) {
+        window.scrollTo(0, 0);
+    }
+}
+
+async function sendCode(event, url, input, success) {
+    event.preventDefault();
+    if (await command(url, { code: $(input).value }, success)) {
+        $(input).value = '';
+        $(input).blur();
+    }
+    fetchAccess();
 }
 
 // ============================================================================
@@ -962,6 +1000,8 @@ function setupButtons() {
     on('btnPerimeterGuard', togglePerimeterGuard);
     on('btnSpeedStart', () => command('/api/calibrate/speed/start', null, 'Hold nu Kør frem nede'));
     on('btnSpeedFinish', saveSpeed);
+    $('loginCard').addEventListener('submit', event => sendCode(event, '/api/login', 'loginCode', 'Telefonen er godkendt'));
+    $('codePanel').addEventListener('submit', event => sendCode(event, '/api/code', 'newCode', 'Koden er gemt'));
     on('btnCheckUpdate', checkUpdate);
     on('btnInstall', installUpdate);
 }
@@ -972,6 +1012,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showView('klip');
     connect();
     refreshStatus();
+    fetchAccess();
     loadSettings();
     sendClock();
     fetchMap();

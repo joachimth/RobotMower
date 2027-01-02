@@ -12,6 +12,19 @@ Eller brug IP adresse (se Serial Monitor)
 
 ---
 
+## Kode
+
+Uden en valgt kode kan alle på netværket bruge hele API'et. Er der valgt en, svarer alle POST kald 401,
+indtil telefonen har sendt koden til `/api/login` og fået en cookie. Undtaget er `/api/stop`, `/api/pause`,
+`/api/manual/stop`, `/api/cutting/stop`, `/api/cutting/lock`, `/api/time` og `/update` (som har OTA kodeordet).
+Gennem WebSocket kan man så kun stoppe robotten.
+
+- `GET /api/access`: `{"codeSet": true, "allowed": false}`
+- `POST /api/login`, felt `code`. Efter 5 forkerte forsøg skal man vente et minut.
+- `POST /api/code`, felt `code` (6-32 tegn): vælg eller skift kode.
+
+Eksempel med curl: `curl -c robot.txt -d code=... http://robot-mower.local/api/login`, og derefter `curl -b robot.txt -X POST ...`
+
 ## REST API Endpoints
 
 ### GET /api/status
