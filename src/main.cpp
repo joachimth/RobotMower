@@ -1165,7 +1165,10 @@ void handlePerimeterBoundary() {
 // ============================================================================
 
 void handleReturningState() {
+    static unsigned long blockedSince = 0; // 0 = fri bane
+
     if (stateJustEntered) {
+        blockedSince = 0;
         Logger::info("Starting return to base sequence");
         cuttingMech.stop();
         movement.stop();
@@ -1182,16 +1185,22 @@ void handleReturningState() {
     obstacleAvoid.update(&sensors);
     if (obstacleAvoid.hasObstacle()) {
         motors.stop();
+        if (blockedSince == 0) {
+            blockedSince = millis();
+        } else if (millis() - blockedSince > RETURN_BLOCKED_TIMEOUT) {
+            stateManager.handleError("Noget spærrer vejen hjem");
+        }
         return;
     }
+    blockedSince = 0;
 
-    if (!perimeterFollower.update(perimeterReceiver.isOutside())) {
-        stateManager.handleError("Kan ikke finde kablet");
+    if (!perimeterFollower.update(perimeterReceiver.isOutside(), imu.getHeading())) {
+        stateManager.handleError(perimeterFollower.getFailure());
     }
 
     // TODO: Tjek om vi er nået frem til ladestationen
     // Dette kræver en sensor eller et stærkere signal ved stationen
-    // For nu kører vi bare indtil brugeren stopper
+    // For nu kører vi, indtil brugeren stopper eller en grænse nås
 }
 #endif
 

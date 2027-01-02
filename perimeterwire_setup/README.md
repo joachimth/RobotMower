@@ -26,7 +26,9 @@ Kalibreringen gemmes. Gør det igen, hvis spolen, kablets ender eller senderens 
 - **Signalet forsvinder** (kabelbrud eller slukket sender): robotten og kniven stopper inden for ca. 1 sekund.
   Kommer signalet igen inden for 10 sekunder, fortsætter den. Ellers går den i fejl.
 - **Startes den uden for kablet**, kører den ikke.
-- **Hjem:** robotten kører til kablet og følger det med uret. Den kan ikke kende en ladestation endnu.
+- **Hjem:** robotten kører til kablet og følger det med uret. Den kan ikke kende en ladestation endnu,
+  så den stopper med en fejl efter cirka to omgange. Det gør den også, hvis den ikke finder kablet, hvis noget spærrer vejen
+  i 5 minutter, eller hvis turen tager over 40 minutter.
 - **Før kalibrering**, eller når kablet er slået fra i web interfacet, ignoreres kablet helt.
 
 ## Hardware
