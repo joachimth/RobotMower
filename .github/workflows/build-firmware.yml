@@ -55,9 +55,11 @@ jobs:
             echo "version=dev-$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
           fi
 
+      # Gælder alle pio kald: skifter flagene, sletter PlatformIO den byggede firmware
+      - name: 🏷️ Put version into firmware
+        run: echo "PLATFORMIO_BUILD_FLAGS=-DBUILD_VERSION=${{ steps.build_info.outputs.version }}" >> $GITHUB_ENV
+
       - name: 🏗️ Build firmware
-        env:
-          PLATFORMIO_BUILD_FLAGS: -DBUILD_VERSION=${{ steps.build_info.outputs.version }}
         run: |
           pio run -e esp32dev
 
